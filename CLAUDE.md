@@ -5,6 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Stato del repository
 
 **Fase di pianificazione: non c'è ancora codice.** Il repo contiene solo:
+
 - `Implementation_Plan_ComunitaP2P.md` — **fonte di verità**: piano operativo dettagliato (architettura, struttura cartelle, contratti, fasi con criteri di "Done").
 - `Recap_Progetto_IoT_ComunitaP2P.pdf` / `IoT Project 2026.pdf` — bando e recap del dominio.
 
@@ -55,6 +56,7 @@ La **latenza** si misura come **RTT del CoAP CON lato cloud** (`System.nanoTime(
 ## Comandi (previsti dal piano, non ancora eseguibili)
 
 Quando i componenti esisteranno, i comandi di riferimento sono:
+
 - **Cloud Java**: `cd cloud && mvn -q compile` / `mvn package` (genera il jar).
 - **Nodi**: build dei mote in Cooja sulla piattaforma `cooja`; border router stock `rpl-border-router` + `tunslip6`; gate di sanity `ping6 fd00::202`.
 - **Broker/test manuali**: `mosquitto_sub` / `mosquitto_pub`; client `coap` CLI per GET/POST/PUT sulle risorse del nodo.
