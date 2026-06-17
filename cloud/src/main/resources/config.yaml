@@ -1,0 +1,28 @@
+# Configurazione runtime della Cloud App (§2 del piano).
+
+mqtt:
+  broker: "tcp://[fd00::1]:1883"   # Mosquitto raggiungibile via tun
+  client_id: "comunita-cloud"
+  topics:
+    registry: "community/registry"
+    telemetry: "community/+/telemetry"   # wildcard per nodo
+    price: "community/price"
+
+coap:
+  # CoapServer Californium legato all'indirizzo IPv6 lato tun (raggiungibile dai nodi)
+  bind_address: "fd00::1"
+  port: 5683
+  registry_path: "/registry"
+
+db:
+  jdbc_url: "jdbc:mysql://localhost:3306/comunita"
+  user: "comunita"
+  password: "comunita"
+  pool_size: 4
+
+control:
+  policy: "FAIRNESS"        # FAIRNESS | RECIPROCITY | SOC
+  loop_period_s: 5
+  stale_timeout_s: 15       # 3x intervallo telemetria atteso
+
+codec: "JSON"               # JSON | CBOR (leva adattiva)

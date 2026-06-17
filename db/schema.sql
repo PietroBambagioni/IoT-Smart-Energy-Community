@@ -1,0 +1,46 @@
+-- db/schema.sql — DDL Comunità Energetica P2P (§4.4 del piano)
+-- MySQL 8. Applicare con: mysql -u <user> -p < db/schema.sql
+-- 4 tabelle: devices, measurements, actuators, metrics.
+
+CREATE TABLE IF NOT EXISTS devices (
+  id            INT PRIMARY KEY,
+  type          VARCHAR(32),         -- prosumer / sensor / actuator
+  protocol      VARCHAR(16),         -- mqtt / coap / both
+  resource      VARCHAR(64),         -- topic o path CoAP
+  cap_kwp       FLOAT,
+  registered_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS measurements (
+  id        BIGINT AUTO_INCREMENT PRIMARY KEY,
+  node      INT,
+  ts        DATETIME,                -- timestamp (mappato da sim-time)
+  gen       FLOAT,                   -- generazione PV (GG)
+  cons      FLOAT,                   -- consumo (GC+CL)
+  net_load  FLOAT,                   -- cons - gen
+  soc       FLOAT,
+  seq       INT,                     -- per il PDR
+  INDEX (node, ts)
+);
+
+CREATE TABLE IF NOT EXISTS actuators (
+  node          INT,
+  source        VARCHAR(16),         -- grid / community / battery
+  led           VARCHAR(16),         -- colore/stato LED corrente
+  last_cmd      VARCHAR(64),
+  updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (node)
+);
+
+CREATE TABLE IF NOT EXISTS metrics (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  ts          DATETIME,
+  scenario    VARCHAR(32),           -- baseline / congestion / failure
+  adaptive    BOOLEAN,               -- con/senza adattamento
+  latency_ms  FLOAT,                 -- RTT CoAP CON medio nel campione
+  pdr         FLOAT,                 -- packet delivery ratio
+  msg_rate    FLOAT,                 -- messaggi/sec ricevuti
+  self_cons   FLOAT,                 -- self-consumption comunità
+  grid_import FLOAT,                 -- import dalla rete
+  INDEX (scenario, adaptive, ts)
+);

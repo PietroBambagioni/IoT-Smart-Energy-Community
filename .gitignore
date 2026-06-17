@@ -1,0 +1,23 @@
+# Dati grezzi Ausgrid (pesanti, NON committare) e artefatti generati
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*.parquet
+
+# Header C generati dalla pipeline
+firmware/prosumer/node_data.h
+
+# Build Java / Maven
+cloud/target/
+*.class
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
