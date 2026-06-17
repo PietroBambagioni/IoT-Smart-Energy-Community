@@ -10,7 +10,9 @@ Pipeline: merge CSV → wide→long → pivot GC/CL/GG → timestamp robusto
 
 Trappole Ausgrid gestite (i file reali divergono dalle note ufficiali 2014):
   - colonne selezionate PER NOME (l'ordine 'Generator Capacity'/'Postcode' è invertito);
-  - niente skiprows (i file partono dall'header);
+  - header individuato automaticamente: alcuni file hanno una riga di BANNER
+    prima dell'header (es. "2010-2011 Solar home electricity data - Before using
+    this data...") → si salta fino alla prima riga che inizia con "Customer";
   - colonna 'Row Quality' (a volte non etichettata) tollerata: le colonne orarie
     sono individuate per pattern 'H:MM', non per posizione;
   - timestamp costruito da 'date' + POSIZIONE dell'intervallo (no 'bug della
@@ -40,15 +42,30 @@ CATEGORIES = ["GC", "CL", "GG"]
 TIME_RE = re.compile(r"^\d{1,2}:\d{2}$")
 
 
+def _find_header_row(path: Path) -> int:
+    """Indice (0-based) della riga di header del CSV Ausgrid.
+
+    Alcuni file hanno una riga di BANNER prima dell'header (es.
+    "... Before using this data, please read ..."): si cerca quindi la prima
+    riga che inizia con 'Customer'. Se l'header è già in cima ritorna 0
+    (nessuna riga saltata)."""
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for i, line in enumerate(fh):
+            if line.lstrip().startswith("Customer"):
+                return i
+    raise ValueError(f"Header non trovato (nessuna riga 'Customer') in {path}")
+
+
 def load_raw(raw_dir: Path) -> pd.DataFrame:
-    """Concatena i CSV annuali Ausgrid. Niente skiprows: i file partono dall'header."""
+    """Concatena i CSV annuali Ausgrid, saltando l'eventuale banner pre-header."""
     files = sorted(glob.glob(str(raw_dir / "*.csv")))
     if not files:
         raise FileNotFoundError(f"Nessun CSV in {raw_dir}. Scaricare i file annuali Ausgrid.")
     frames = []
     for f in files:
-        df = pd.read_csv(f, dtype={"Postcode": "string"})
-        print(f"[load] {Path(f).name}: raw.shape={df.shape}")
+        header_row = _find_header_row(Path(f))
+        df = pd.read_csv(f, skiprows=header_row, dtype={"Postcode": "string"})
+        print(f"[load] {Path(f).name}: header a riga {header_row}, raw.shape={df.shape}")
         frames.append(df)
     raw = pd.concat(frames, ignore_index=True)
     print(f"[load] concatenati {len(files)} file → {raw.shape}")
