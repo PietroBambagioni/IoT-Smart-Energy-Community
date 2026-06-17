@@ -1,6 +1,4 @@
 # Dati grezzi Ausgrid (pesanti, NON committare) e artefatti generati
-data/raw/*
-!data/raw/.gitkeep
 data/processed/*.parquet
 
 # Header C generati dalla pipeline
