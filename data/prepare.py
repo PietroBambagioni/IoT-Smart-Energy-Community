@@ -200,27 +200,3 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Pipeline dati Ausgrid → parquet + node_data.h")
     ap.add_argument("--raw", type=Path, default=Path("data/raw"), help="dir con i CSV Ausgrid")
     ap.add_argument("--out", type=Path, default=Path("data/processed"), help="dir output parquet")
-    ap.add_argument("--header", type=Path, default=Path("firmware/prosumer/node_data.h"))
-    ap.add_argument("--n-nodes", type=int, default=4, help="numero di nodi (1..N)")
-    ap.add_argument("--n-slots", type=int, default=672, help="campioni per nodo nell'header (672 = 2 settimane)")
-    args = ap.parse_args()
-
-    raw = load_raw(args.raw)
-    long = to_long(raw)
-    long = build_timestamp(long)
-    wide = pivot_categories(long)
-    nodes = select_nodes(wide, args.n_nodes)
-    sanity_checks(nodes)
-
-    args.out.mkdir(parents=True, exist_ok=True)
-    parquet_path = args.out / "nodes.parquet"
-    nodes[["Customer", "node", "timestamp", "GC", "CL", "GG", "net_load"]].to_parquet(
-        parquet_path, index=False
-    )
-    print(f"[parquet] scritto {parquet_path} → {nodes.shape}")
-
-    export_header(nodes, args.n_slots, args.header)
-
-
-if __name__ == "__main__":
-    main()
