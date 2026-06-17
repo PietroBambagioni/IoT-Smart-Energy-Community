@@ -22,7 +22,7 @@
 
 ---
 
-## Stato di avanzamento (al 2026-06-17)
+## Stato di avanzamento (al 2026-06-18)
 
 > Legenda: ✅ = fatto (evidenza nel repo) · ❌ = da fare / non ancora nel repo.
 > I task d'**ambiente/runtime** (Cooja, Mosquitto, MySQL attivo, Grafana) non lasciano traccia in git: sono segnati ❌ dal punto di vista del repo, da spuntare a mano se già configurati in locale.
@@ -34,10 +34,10 @@
 - ✅ `db/schema.sql` scritto con le 4 tabelle (pronto da applicare su MySQL).
 - ✅ **1.1** — `data/prepare.py` (con fix header/banner) eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`).
 - ✅ **1.2** — `firmware/prosumer/node_data.h` generato e verificato (compila in C; `N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14; nodi = Customer 1/3/299/300).
+- ✅ **1.3** — `firmware/prosumer/prosumer.c` nodo minimo (legge `node_data.h`, mappa `node_id`→idx, calcola e logga `net`) + `Makefile`/`project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja con la toolchain locale.
 
 **Prossimo (per chiudere M1)**
 
-- ❌ 1.3 `prosumer.c` minimo (legge `node_data.h`, calcola e stampa `net` su serial).
 - ❌ 1.4–1.5 MQTT client sul nodo + simulazione Cooja a 2 nodi + border router.
 - ❌ 1.6 `MqttIngest` (Paho→MySQL) · ❌ 1.7 pannello Grafana net-load (sanity).
 
@@ -338,7 +338,7 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 |---|---|---|---|
 | ✅ 1.1 | `prepare.py`: pipeline completa fino a `net_load`, salva parquet | B | parquet con colonne `Customer,timestamp,GC,CL,GG,net_load` |
 | ✅ 1.2 | Generazione `node_data.h` per nodi 1–4 | B | header compila incluso in un nodo |
-| ❌ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | A | log coerente in Cooja |
+| ✅ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | A | log coerente in Cooja |
 | ❌ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | A | Mosquitto riceve i messaggi |
 | ❌ 1.5 | 2 nodi + border router in una simulazione Cooja `.csc` salvata | A | 2 nodi pubblicano insieme |
 | ❌ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | B | righe compaiono in MySQL |

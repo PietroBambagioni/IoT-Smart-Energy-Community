@@ -10,8 +10,9 @@ Fatto finora:
 
 - **Scaffolding** completo (struttura §2), repo Git + `README.md`, `cloud/` Maven che compila (stub `App.java`), `db/schema.sql` con le 4 tabelle.
 - **Fase 1.1–1.2**: `data/prepare.py` eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`) e `firmware/prosumer/node_data.h` (`N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14). Nodi = Customer **1, 3, 299, 300**. Entrambi verificati (parquet con colonne attese; header compila in C con `gcc -Wall`).
+- **Fase 1.3**: `firmware/prosumer/prosumer.c` (nodo minimo: legge `node_data.h`, mappa `node_id`→indice, calcola `net` e lo logga su serial) + `Makefile` (`TARGET=cooja`) + `project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja richiede la toolchain Contiki-NG locale (dip. 0.1).
 
-Ancora da fare: nodo minimo `prosumer.c` (1.3) + MQTT (1.4–1.7) per chiudere **M1**; poi CoAP/registrazione (Fase 2), control logic + CLI + ML a bordo (Fase 3), stress + adattivi + Grafana (Fase 4), report/demo (Fase 5).
+Ancora da fare: MQTT sul nodo (1.4–1.7) per chiudere **M1**; poi CoAP/registrazione (Fase 2), control logic + CLI + ML a bordo (Fase 3), stress + adattivi + Grafana (Fase 4), report/demo (Fase 5).
 
 Prima di implementare qualsiasi cosa, leggi `Implementation_Plan_ComunitaP2P.md`: la struttura delle cartelle (§2), i contratti (§4) e le fasi (§6) lì definiti sono vincolanti. Quando crei un componente, segui i path esatti del piano (es. `cloud/`, `firmware/prosumer/`, `data/prepare.py`, `ml/train.ipynb`). Documenti di dominio: `Recap_Progetto_IoT_ComunitaP2P.pdf`, `IoT Project 2026.pdf` (bando).
 
@@ -54,4 +55,21 @@ Questi non vanno cambiati unilateralmente: A e B implementano i due lati contro 
 - `prepare.py` produce **due** artefatti: `processed/nodes.parquet` (per il training) e `firmware/prosumer/node_data.h` (array C per nodo). Pipeline: merge 3 CSV con pandas → wide→long → pivot GC/CL/GG → timestamp robusto → `net_load` → seleziona nodi 1–4.
 - **Trappole del dataset Ausgrid** (i file reali divergono dalle note ufficiali 2014): seleziona le colonne **per nome** (l'ordine `Generator Capacity`/`Postcode` è invertito); **header auto-rilevato** — i CSV reali hanno una riga di *banner* prima dell'header, quindi `prepare.py` cerca la prima riga che inizia con `Customer` (`_find_header_row`) invece di assumere l'header in cima; le colonne orarie sono individuate per pattern `H:MM` (tollera l'eventuale colonna "Row Quality"); costruisci il timestamp da `date` + **posizione** dell'intervallo (l'etichetta "0:00" causa il "bug della mezzanotte"), senza localizzazione del fuso.
 - **Memoria**: il melt sull'intero dataset (~39M righe) è pesante. Su macchine con poca RAM, selezionare i 4 Customer **prima** del melt (le funzioni di `prepare.py` si applicano poi al sottoinsieme).
-- **ML**: classificazione a 3 classi (surplus/neutro/deficit) come target primario; **split temporale, mai casuale** (train < `2012-07-01`, test ≥). `export_model.py` genera `model.h`; va verificata la **parità Python↔C** su ≥100 campioni. Il notebook deve citare dataset Ausgrid + licenza CC
+- **ML**: classificazione a 3 classi (surplus/neutro/deficit) come target primario; **split temporale, mai casuale** (train < `2012-07-01`, test ≥). `export_model.py` genera `model.h`; va verificata la **parità Python↔C** su ≥100 campioni. Il notebook deve citare dataset Ausgrid + licenza CC BY 3.0 AU + link.
+
+## Misurazione metriche (scelta non ovvia)
+
+La **latenza** si misura come **RTT del CoAP CON lato cloud** (`System.nanoTime()` attorno a `CoapClient.advanced()` di Californium), per usare un orologio unico ed evitare il confronto tra clock del mote e dell'host. Per MQTT si riportano inter-arrivo e jitter, **non** una latenza one-way. PDR dai `seq` monotòni.
+
+## Comandi
+
+- **Pipeline dati** (funzionante): `python data/prepare.py --raw data/raw --out data/processed` → genera `nodes.parquet` + `node_data.h`. Richiede `pandas` + `pyarrow`.
+- **Cloud Java**: `cd cloud && mvn -q compile` / `mvn package` (genera il jar). `App.java` è ancora lo stub di Fase 0.
+- **Nodi**: build in Cooja sulla piattaforma `cooja` (`cd firmware/prosumer && make TARGET=cooja`, override `CONTIKI=...`). Border router stock `rpl-border-router` + `tunslip6`; gate di sanity `ping6 fd00::202`.
+- **Broker/test manuali**: `mosquitto_sub` / `mosquitto_pub`; client `coap` CLI per GET/POST/PUT sulle risorse del nodo.
+- **DB**: applicare `db/schema.sql` su MySQL 8.
+- **Test cloud** (da scrivere): JUnit su `ControlLogic` (casi: solo donatori, solo richiedenti, bilanciato, nodo stale).
+
+## Lingua
+
+Documentazione e commenti del progetto sono in **italiano**. Mantieni l'italiano nei documenti/report; usa l'inglese solo dove lo impone il codice (identificatori, chiavi di protocollo, SQL).

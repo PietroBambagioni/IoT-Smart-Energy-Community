@@ -9,12 +9,13 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 > (architettura §1, struttura §2, contratti §4, fasi §6). I path e i contratti lì definiti sono vincolanti.
 > Lo **stato di avanzamento** (✅/❌ per fase) è nella sezione dedicata del piano.
 
-## Stato (al 2026-06-17)
+## Stato (al 2026-06-18)
 
 - ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven che compila (stub).
 - ✅ `db/schema.sql` con le 4 tabelle.
 - ✅ **Fase 1.1–1.2** — pipeline dati eseguita: `data/processed/nodes.parquet` + `firmware/prosumer/node_data.h` generati e verificati (nodi = Customer 1/3/299/300).
-- ❌ Fase 1.3–1.7 (nodo `prosumer.c` + MQTT end-to-end → milestone **M1**), Fasi 2–5, ML (§5).
+- ✅ **Fase 1.3** — nodo minimo `firmware/prosumer/prosumer.c` (legge `node_data.h`, calcola e logga `net`) + `Makefile`/`project-conf.h`; logica verificata su host.
+- ❌ Fase 1.4–1.7 (MQTT end-to-end → milestone **M1**), Fasi 2–5, ML (§5).
 
 ## Struttura del repository
 
@@ -49,4 +50,38 @@ python data/prepare.py --raw data/raw --out data/processed
 ```
 Note:
 - `prepare.py` **auto-rileva l'header** dei CSV (i file reali hanno una riga di banner prima dell'header).
-- I nodi sono i 
+- I nodi sono i 4 Customer più completi; gli artefatti `nodes.parquet` e `node_data.h` sono **gitignorati** (si rigenerano con questo comando).
+- Il melt sull'intero dataset (~39M righe) è pesante in RAM: su macchine piccole conviene filtrare i 4 nodi prima del melt.
+
+### 2. Database
+```bash
+mysql -u <user> -p < db/schema.sql
+```
+
+### 3. Cloud App
+```bash
+cd cloud
+mvn -q compile        # build
+mvn package           # genera il jar eseguibile
+java -jar target/cloud-0.1.0.jar   # per ora stub di Fase 0
+```
+
+### 4. Nodi Cooja
+Nodo minimo in `firmware/prosumer/` (Fase 1.3): legge `node_data.h`, calcola `net` e lo logga su serial.
+Build per Cooja (richiede Contiki-NG):
+```bash
+cd firmware/prosumer
+make TARGET=cooja      # override percorso: make TARGET=cooja CONTIKI=/path/contiki-ng
+```
+Border router stock `rpl-border-router` + `tunslip6` (prefisso `fd00::/64`);
+gate di sanity: `ping6 fd00::202`.
+
+## Dataset & licenza
+
+Ausgrid **Solar home electricity data** — licenza **CC BY 3.0 AU**.
+Il notebook `ml/train.ipynb` riporta riferimento, link e licenza (requisito di consegna).
+
+## Lingua
+
+Documentazione e commenti in **italiano**; inglese solo dove imposto dal codice
+(identificatori, chiavi di protocollo, SQL).
