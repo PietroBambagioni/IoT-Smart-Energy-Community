@@ -24,6 +24,8 @@
 
 ## Stato di avanzamento (al 2026-06-18)
 
+> **Codice dei prof (`file_prof/`)** — regola vincolante: prima di implementare ogni fase, leggere il lab corrispondente (Righetti = nodi Contiki-NG/CoAP; Vallati = MQTT/ML/CoAP/Data) e usare SOLO i costrutti/stile mostrati. Nodi: `printf` (non `LOG_*`) + `etimer`. Divergenze da riconciliare: storage **MySQL (bando) vs InfluxDB (LAB 06)**; cloud **Java (piano) vs Python paho/aiocoap (lab)**.
+
 > Legenda: ✅ = fatto (evidenza nel repo) · ❌ = da fare / non ancora nel repo.
 > I task d'**ambiente/runtime** (Cooja, Mosquitto, MySQL attivo, Grafana) non lasciano traccia in git: sono segnati ❌ dal punto di vista del repo, da spuntare a mano se già configurati in locale.
 

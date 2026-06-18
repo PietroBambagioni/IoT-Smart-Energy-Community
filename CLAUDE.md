@@ -10,13 +10,24 @@ Fatto finora:
 
 - **Scaffolding** completo (struttura §2), repo Git + `README.md`, `cloud/` Maven che compila (stub `App.java`), `db/schema.sql` con le 4 tabelle.
 - **Fase 1.1–1.2**: `data/prepare.py` eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`) e `firmware/prosumer/node_data.h` (`N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14). Nodi = Customer **1, 3, 299, 300**. Entrambi verificati (parquet con colonne attese; header compila in C con `gcc -Wall`).
-- **Fase 1.3**: `firmware/prosumer/prosumer.c` (nodo minimo: legge `node_data.h`, mappa `node_id`→indice, calcola `net` e lo logga su serial) + `Makefile` (`TARGET=cooja`) + `project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja richiede la toolchain Contiki-NG locale (dip. 0.1).
+- **Fase 1.3**: `firmware/prosumer/prosumer.c` (nodo minimo: legge `node_data.h`, mappa `node_id`→indice, calcola `net` e lo logga su serial con `printf`) + `Makefile` (`TARGET=cooja`) + `project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja richiede la toolchain Contiki-NG locale (dip. 0.1).
 
 Ancora da fare: MQTT sul nodo (1.4–1.7) per chiudere **M1**; poi CoAP/registrazione (Fase 2), control logic + CLI + ML a bordo (Fase 3), stress + adattivi + Grafana (Fase 4), report/demo (Fase 5).
 
 Prima di implementare qualsiasi cosa, leggi `Implementation_Plan_ComunitaP2P.md`: la struttura delle cartelle (§2), i contratti (§4) e le fasi (§6) lì definiti sono vincolanti. Quando crei un componente, segui i path esatti del piano (es. `cloud/`, `firmware/prosumer/`, `data/prepare.py`, `ml/train.ipynb`). Documenti di dominio: `Recap_Progetto_IoT_ComunitaP2P.pdf`, `IoT Project 2026.pdf` (bando).
 
 > **Artefatti generati**: `data/processed/nodes.parquet` e `firmware/prosumer/node_data.h` sono **gitignorati** (rigenerabili con `prepare.py`), quindi non vengono committati.
+
+## Codice dei prof (`file_prof/`) — da seguire PRIMA di implementare
+
+La cartella `file_prof/` contiene i **lab dei docenti** (Righetti: Contiki-NG/Cooja/CoAP; Vallati: MQTT/ML/CoAP client/Data & Display). **Regola vincolante: prima di scrivere o modificare il codice di una fase, leggi il lab corrispondente e usa SOLO i costrutti/API/stile mostrati lì** (codice difendibile all'esame).
+
+- **Nodi (C, Contiki-NG)** → `file_prof/Righetti`. Output su seriale con **`printf`** (`#include <stdio.h>`), **non** le macro `LOG_*`. Timer con **etimer** (`etimer_set` / `etimer_expired` / `etimer_reset`). Makefile minimale (`CONTIKI_PROJECT`, `CONTIKI`, `include $(CONTIKI)/Makefile.include`). `random_rand()` per simulare sensori.
+- **MQTT / ML / CoAP client / dashboard** → `file_prof/Vallati`.
+
+Divergenze note da riconciliare coi lab **prima** delle relative fasi:
+- **Storage**: il bando impone **MySQL**, ma il LAB 06 dei prof usa **InfluxDB** (+ Grafana). La dashboard Grafana funziona con entrambi; decidere quale seguire (il bando vince sul requisito).
+- **Linguaggio cloud**: il piano usa **Java** (Paho+Californium), ma i lab MQTT/CoAP dei prof sono verosimilmente in **Python** (paho-mqtt/aiocoap, come nel recap originale). Se la regola "solo codice dei prof" è stretta, valutare il ritorno a Python lato cloud — **da verificare leggendo i lab Vallati prima della Fase 1.6 / Fase 3.**
 
 ## Cos'è il progetto
 
