@@ -11,10 +11,6 @@
 CONTIKI_PROJECT = prosumer
 all: $(CONTIKI_PROJECT)
 
-# Piattaforma di default: mote nativo "cooja" (vedi §1 del piano: Sky/Z1 non
-# reggono MQTT + CoAP server + client in ROM/RAM).
-TARGET ?= cooja
-
 # Percorso al checkout di Contiki-NG (override con CONTIKI=... se serve).
 CONTIKI ?= $(HOME)/contiki-ng
 
