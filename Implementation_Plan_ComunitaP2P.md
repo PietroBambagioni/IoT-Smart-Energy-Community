@@ -46,7 +46,7 @@
 
 **Non ancora iniziate:** Fase 2 (CoAP + registrazione), Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
 
-> Artefatti `nodes.parquet` e `node_data.h`: **gitignorati**, rigenerabili con `prepare.py`.
+> Artefatti: `node_data.h` **committato** (build firmware senza rigenerare); `nodes.parquet` **gitignorato**. Entrambi rigenerabili con `prepare.py`.
 
 ---
 

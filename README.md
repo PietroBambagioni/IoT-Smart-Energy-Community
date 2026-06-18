@@ -55,7 +55,7 @@ python data/prepare.py --raw data/raw --out data/processed
 ```
 Note:
 - `prepare.py` **auto-rileva l'header** dei CSV (i file reali hanno una riga di banner prima dell'header).
-- I nodi sono i 4 Customer più completi; gli artefatti `nodes.parquet` e `node_data.h` sono **gitignorati** (si rigenerano con questo comando).
+- I nodi sono i 4 Customer più completi. `node_data.h` è **committato** (il compagno lo ha senza rigenerarlo); `nodes.parquet` resta **gitignorato**. Entrambi si rigenerano con questo comando.
 - Il melt sull'intero dataset (~39M righe) è pesante in RAM: su macchine piccole conviene filtrare i 4 nodi prima del melt.
 
 ### 2. Database

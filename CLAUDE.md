@@ -38,7 +38,7 @@ Ancora da fare: MQTT sul nodo (1.4–1.7) per chiudere **M1**; poi CoAP/registra
 
 Prima di implementare qualsiasi cosa, leggi `Implementation_Plan_ComunitaP2P.md`: la struttura delle cartelle (§2), i contratti (§4) e le fasi (§6) lì definiti sono vincolanti. Quando crei un componente, segui i path esatti del piano (es. `cloud/`, `firmware/prosumer/`, `data/prepare.py`, `ml/train.ipynb`). Le **specifiche ufficiali** del progetto sono in `IoT Project 2026.pdf` (vedi sezione in cima: ha la precedenza su tutto); recap di dominio in `Recap_Progetto_IoT_ComunitaP2P.pdf`.
 
-> **Artefatti generati**: `data/processed/nodes.parquet` e `firmware/prosumer/node_data.h` sono **gitignorati** (rigenerabili con `prepare.py`), quindi non vengono committati.
+> **Artefatti generati**: `firmware/prosumer/node_data.h` è **committato** (così il compagno builda il firmware senza rigenerarlo; va rigenerato e ricommittato se cambia la pipeline). `data/processed/nodes.parquet` resta **gitignorato**. Entrambi rigenerabili con `prepare.py`.
 
 ## Codice dei prof (`file_prof/`) — da seguire PRIMA di implementare
 
