@@ -2,6 +2,28 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Specifiche ufficiali del progetto — `IoT Project 2026.pdf` (FA FEDE)
+
+**`IoT Project 2026.pdf` è il bando del corso: sono le specifiche ufficiali e vincolanti del progetto (i requisiti d'esame).** In caso di dubbio o conflitto tra documenti, **fa fede questo file, sopra ogni altro**. Gerarchia delle fonti:
+
+1. **`IoT Project 2026.pdf`** — requisiti ufficiali: *cosa* è obbligatorio per l'esame. **Massima priorità.**
+2. **`Implementation_Plan_ComunitaP2P.md`** — piano operativo che *implementa* il bando: *come* (struttura §2, contratti §4, fasi §6).
+3. **`file_prof/`** — codice/stile dei lab dei docenti, da usare come **base** dell'implementazione.
+4. **`Recap_Progetto_IoT_ComunitaP2P.pdf`** — sintesi di dominio (non normativa).
+
+**Requisiti obbligatori del bando (group project da 2)** — la checklist di consegna del piano (§13) deve mapparli tutti:
+- **MQTT *e* CoAP** entrambi, con scelta motivata; **CoAP sia server sia client**.
+- **Registrazione dinamica** dei dispositivi su **entrambi** i protocolli (directory nel DB).
+- **ML a bordo** che prende decisioni autonome sul dispositivo.
+- **Cloud App** che salva in **MySQL** + **control logic closed-loop** sugli attuatori.
+- **Input utente** (CLI) per la logica applicativa.
+- **2 scenari di stress** (congestione + guasto/intermittenza) e **2 meccanismi adattivi**, valutati con/senza adattamento (latenza, PDR, n. messaggi).
+- **Bottone *e* LED** sui sensori.
+- **Encoding motivato** in base al caso d'uso.
+- **Web UI in Grafana** per le metriche degli stress test.
+- **Notebook Colab** scaricato e incluso, con riferimento al dataset.
+- **Consegna**: codice `.zip` + documento (**max 10 pagine**), **≥4 giorni prima** dell'esame.
+
 ## Stato del repository
 
 **In sviluppo.** Lo stato dettagliato per fase è in `Implementation_Plan_ComunitaP2P.md` → sezione **"Stato di avanzamento"** (marker ✅/❌).
@@ -14,7 +36,7 @@ Fatto finora:
 
 Ancora da fare: MQTT sul nodo (1.4–1.7) per chiudere **M1**; poi CoAP/registrazione (Fase 2), control logic + CLI + ML a bordo (Fase 3), stress + adattivi + Grafana (Fase 4), report/demo (Fase 5).
 
-Prima di implementare qualsiasi cosa, leggi `Implementation_Plan_ComunitaP2P.md`: la struttura delle cartelle (§2), i contratti (§4) e le fasi (§6) lì definiti sono vincolanti. Quando crei un componente, segui i path esatti del piano (es. `cloud/`, `firmware/prosumer/`, `data/prepare.py`, `ml/train.ipynb`). Documenti di dominio: `Recap_Progetto_IoT_ComunitaP2P.pdf`, `IoT Project 2026.pdf` (bando).
+Prima di implementare qualsiasi cosa, leggi `Implementation_Plan_ComunitaP2P.md`: la struttura delle cartelle (§2), i contratti (§4) e le fasi (§6) lì definiti sono vincolanti. Quando crei un componente, segui i path esatti del piano (es. `cloud/`, `firmware/prosumer/`, `data/prepare.py`, `ml/train.ipynb`). Le **specifiche ufficiali** del progetto sono in `IoT Project 2026.pdf` (vedi sezione in cima: ha la precedenza su tutto); recap di dominio in `Recap_Progetto_IoT_ComunitaP2P.pdf`.
 
 > **Artefatti generati**: `data/processed/nodes.parquet` e `firmware/prosumer/node_data.h` sono **gitignorati** (rigenerabili con `prepare.py`), quindi non vengono committati.
 
