@@ -17,10 +17,6 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 - ✅ **Fase 1.3** — nodo minimo `firmware/prosumer/prosumer.c` (legge `node_data.h`, calcola e logga `net`) + `Makefile`/`project-conf.h`; logica verificata su host.
 - ❌ Fase 1.4–1.7 (MQTT end-to-end → milestone **M1**), Fasi 2–5, ML (§5).
 
-## Codice dei prof (`file_prof/`)
-
-`file_prof/` contiene i **lab dei docenti** (Righetti: Contiki-NG/Cooja/CoAP; Vallati: MQTT/ML/CoAP/Data). **Prima di implementare ogni fase, leggi il lab corrispondente e usalo come *base*** (senza inventare soluzioni strane o complicate; codice difendibile all'esame). Es.: sui nodi si usa `printf` (non `LOG_*`) ed `etimer`, come nei lab Righetti. Scelte decise: storage **MySQL**, cloud **Java**.
-
 ## Struttura del repository
 
 ```
@@ -32,7 +28,6 @@ db/          schema.sql (MySQL)
 grafana/     dashboard.json
 experiments/ config Cooja + risultati per i 2 scenari di stress
 docs/        report + scaletta demo
-file_prof/   lab dei docenti (riferimento da seguire, NON codice del progetto)
 ```
 
 ## Prerequisiti
