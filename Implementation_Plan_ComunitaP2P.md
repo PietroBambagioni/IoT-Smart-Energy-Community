@@ -39,7 +39,8 @@
 **Prossimo (per chiudere M1)**
 
 - ❌ 1.4–1.5 MQTT client sul nodo + simulazione Cooja a 2 nodi + border router.
-- ❌ 1.6 `MqttIngest` (Paho→MySQL) · ❌ 1.7 pannello Grafana net-load (sanity).
+- ❌ 1.6 `MqttIngest` (Paho→MySQL)
+- ❌ 1.7 pannello Grafana net-load (sanity).
 
 **Non ancora iniziate:** Fase 2 (CoAP + registrazione), Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
 
