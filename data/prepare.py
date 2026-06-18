@@ -5,8 +5,12 @@ Produce DUE artefatti:
   1) data/processed/nodes.parquet      → input per il training ML (ml/train.ipynb)
   2) firmware/prosumer/node_data.h     → array C embeddati nei nodi Cooja
 
-Pipeline: merge CSV → wide→long → pivot GC/CL/GG → timestamp robusto
-          → net_load = GC + CL − GG → selezione nodi 1–4.
+Pipeline: merge CSV → SELEZIONE Customer (prima del melt) → wide→long
+          → pivot GC/CL/GG → timestamp robusto → net_load = GC + CL − GG.
+
+Nota memoria: il melt su tutti i ~300 Customer espande ~808k righe × 48 = ~39M
+righe e satura la RAM (OOM). Si filtrano quindi i 4 Customer scelti PRIMA del
+melt (§4.5 / rischio §11 del piano): il melt lavora su poche migliaia di righe.
 
 Trappole Ausgrid gestite (i file reali divergono dalle note ufficiali 2014):
   - colonne selezionate PER NOME (l'ordine 'Generator Capacity'/'Postcode' è invertito);
@@ -22,7 +26,7 @@ Dataset: Ausgrid Solar home electricity data — licenza CC BY 3.0 AU.
 
 Uso:
   python data/prepare.py --raw data/raw --out data/processed \
-      --header firmware/prosumer/node_data.h --n-slots 672 [--csv]
+      --header firmware/prosumer/node_data.h --customers 1,3,299,300 --n-slots 672 [--csv]
 """
 
 from __future__ import annotations
@@ -40,6 +44,12 @@ ID_COLS = ["Customer", "Postcode", "Generator Capacity", "Consumption Category",
 CATEGORIES = ["GC", "CL", "GG"]
 # Le colonne orarie hanno etichette tipo "0:30", "1:00", ..., "0:00" (48 intervalli da 30 min).
 TIME_RE = re.compile(r"^\d{1,2}:\d{2}$")
+
+# Nodi prosumer del progetto: 4 Customer Ausgrid con serie 2010–2013 completa (1096 giorni),
+# FISSATI per riproducibilità. La selezione per "completezza" è ambigua (decine di Customer
+# hanno copertura piena → pari merito): pinnarli rende l'output deterministico e identico tra
+# le run. L'ordine della lista = mappatura sui nodi 1..N (Customer 1→nodo1, 3→nodo2, ...).
+PINNED_CUSTOMERS = [1, 3, 299, 300]
 
 
 def _find_header_row(path: Path) -> int:
@@ -124,14 +134,31 @@ def pivot_categories(long: pd.DataFrame) -> pd.DataFrame:
     return wide
 
 
-def select_nodes(wide: pd.DataFrame, n_nodes: int) -> pd.DataFrame:
-    """Mappa i primi n_nodes Customer (per completezza dati) sui nodi 1..n_nodes."""
-    counts = wide.groupby("Customer").size().sort_values(ascending=False)
-    chosen = list(counts.index[:n_nodes])
-    node_map = {cust: i + 1 for i, cust in enumerate(chosen)}
-    out = wide[wide["Customer"].isin(chosen)].copy()
+def select_customers(raw: pd.DataFrame, customers: list[int]) -> pd.DataFrame:
+    """Filtra il raw ai soli Customer scelti PRIMA del melt.
+
+    È la correzione chiave per la memoria: il melt su tutti i ~300 Customer crea
+    ~39M righe e va in OOM (§4.5, rischio §11 del piano). Filtrando qui, il melt
+    a valle lavora su poche migliaia di righe. Verifica che tutti i Customer
+    richiesti siano presenti nei CSV."""
+    present = set(raw["Customer"].unique())
+    missing = [c for c in customers if c not in present]
+    if missing:
+        raise KeyError(
+            f"Customer richiesti ma assenti nei CSV: {missing}. "
+            f"({len(present)} Customer disponibili)."
+        )
+    out = raw[raw["Customer"].isin(customers)].copy()
+    print(f"[select] {len(customers)} Customer filtrati prima del melt: {customers} → raw {out.shape}")
+    return out
+
+
+def assign_nodes(wide: pd.DataFrame, customers: list[int]) -> pd.DataFrame:
+    """Mappa i Customer scelti sui nodi 1..N nell'ordine dato (deterministico)."""
+    node_map = {cust: i + 1 for i, cust in enumerate(customers)}
+    out = wide[wide["Customer"].isin(customers)].copy()
     out["node"] = out["Customer"].map(node_map)
-    print(f"[nodes] selezionati Customer→node: {node_map}")
+    print(f"[nodes] Customer→node: {node_map}")
     return out.sort_values(["node", "timestamp"]).reset_index(drop=True)
 
 
@@ -201,16 +228,21 @@ def main() -> None:
     ap.add_argument("--raw", type=Path, default=Path("data/raw"), help="dir con i CSV Ausgrid")
     ap.add_argument("--out", type=Path, default=Path("data/processed"), help="dir output parquet")
     ap.add_argument("--header", type=Path, default=Path("firmware/prosumer/node_data.h"))
-    ap.add_argument("--n-nodes", type=int, default=4, help="numero di nodi (1..N)")
+    ap.add_argument("--customers", type=str, default=",".join(map(str, PINNED_CUSTOMERS)),
+                    help="Customer Ausgrid da usare come nodi, in ordine (nodo 1..N). "
+                         "Default fissato per riproducibilità; filtrati prima del melt per evitare l'OOM.")
     ap.add_argument("--n-slots", type=int, default=672, help="campioni per nodo nell'header (672 = 2 settimane)")
     ap.add_argument("--csv", action="store_true", help="salva anche data/processed/nodes.csv (oltre al parquet)")
     args = ap.parse_args()
 
+    customers = [int(x) for x in args.customers.split(",") if x.strip() != ""]
+
     raw = load_raw(args.raw)
+    raw = select_customers(raw, customers)   # FILTRO prima del melt → evita l'OOM su ~300 Customer
     long = to_long(raw)
     long = build_timestamp(long)
     wide = pivot_categories(long)
-    nodes = select_nodes(wide, args.n_nodes)
+    nodes = assign_nodes(wide, customers)
     sanity_checks(nodes)
 
     args.out.mkdir(parents=True, exist_ok=True)

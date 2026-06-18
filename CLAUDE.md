@@ -31,10 +31,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Fatto finora:
 
 - **Scaffolding** completo (struttura §2), repo Git + `README.md`, `cloud/` Maven che compila (stub `App.java`), `db/schema.sql` con le 4 tabelle.
-- **Fase 1.1–1.2**: `data/prepare.py` eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`) e `firmware/prosumer/node_data.h` (`N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14). Nodi = Customer **1, 3, 299, 300**. Entrambi verificati (parquet con colonne attese; header compila in C con `gcc -Wall`).
+- **Fase 1.1–1.2**: `data/prepare.py` eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`) e `firmware/prosumer/node_data.h` (`N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14). Nodi = Customer **1, 3, 299, 300**. Entrambi verificati (parquet con colonne attese; header compila in C con `gcc -Wall`). **Fix memoria**: `prepare.py` ora filtra i 4 Customer **prima** del `melt` (`select_customers` + `assign_nodes`, `PINNED_CUSTOMERS=[1,3,299,300]`) → niente OOM (picco RAM ~0.9 GB), output `node_data.h` invariato (verificato byte-per-byte).
 - **Fase 1.3**: `firmware/prosumer/prosumer.c` (nodo minimo: legge `node_data.h`, mappa `node_id`→indice, calcola `net` e lo logga su serial con `printf`) + `Makefile` (`TARGET=cooja`) + `project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja richiede la toolchain Contiki-NG locale (dip. 0.1).
 
-Ancora da fare: MQTT sul nodo (1.4–1.7) per chiudere **M1**; poi CoAP/registrazione (Fase 2), control logic + CLI + ML a bordo (Fase 3), stress + adattivi + Grafana (Fase 4), report/demo (Fase 5).
+- **Fase 1.4**: client MQTT sul nodo in `firmware/prosumer/prosumer.c` (modulo `mqtt`, stile lab Vallati: macchina a stati INIT→NET_OK→CONNECTING→CONNECTED, `have_connectivity`, `mqtt_register/connect/publish` + handler eventi). Pubblica `community/<id>/telemetry` in JSON (§4.1: `node,ts,gen,cons,net,soc,cls,seq`); `seq` monotòno per il PDR; kWh a 3 decimali con aritmetica intera (no `printf` di float). `Makefile` aggiunge il modulo `mqtt`; `project-conf.h` abilita `UIP_CONF_TCP`. Payload JSON verificato su host (`-Wall -Wextra`, JSON valido, valori coerenti con `node_data.h`); ricezione su Mosquitto + build in Cooja **da validare** con toolchain locale e border router (1.5). `soc` è un placeholder (0.50) finché in Fase 3 non c'è la batteria.
+
+Ancora da fare: completare **M1** — 1.5 simulazione Cooja a 2 nodi + border router (`.csc`), 1.6 `MqttIngest` (Paho→MySQL), 1.7 pannello Grafana net-load; poi CoAP/registrazione (Fase 2), control logic + CLI + ML a bordo (Fase 3), stress + adattivi + Grafana (Fase 4), report/demo (Fase 5).
 
 Prima di implementare qualsiasi cosa, leggi `Implementation_Plan_ComunitaP2P.md`: la struttura delle cartelle (§2), i contratti (§4) e le fasi (§6) lì definiti sono vincolanti. Quando crei un componente, segui i path esatti del piano (es. `cloud/`, `firmware/prosumer/`, `data/prepare.py`, `ml/train.ipynb`). Le **specifiche ufficiali** del progetto sono in `IoT Project 2026.pdf` (vedi sezione in cima: ha la precedenza su tutto); recap di dominio in `Recap_Progetto_IoT_ComunitaP2P.pdf`.
 
@@ -87,7 +89,7 @@ Questi non vanno cambiati unilateralmente: A e B implementano i due lati contro 
 
 - `prepare.py` produce **due** artefatti: `processed/nodes.parquet` (per il training) e `firmware/prosumer/node_data.h` (array C per nodo). Pipeline: merge 3 CSV con pandas → wide→long → pivot GC/CL/GG → timestamp robusto → `net_load` → seleziona nodi 1–4.
 - **Trappole del dataset Ausgrid** (i file reali divergono dalle note ufficiali 2014): seleziona le colonne **per nome** (l'ordine `Generator Capacity`/`Postcode` è invertito); **header auto-rilevato** — i CSV reali hanno una riga di *banner* prima dell'header, quindi `prepare.py` cerca la prima riga che inizia con `Customer` (`_find_header_row`) invece di assumere l'header in cima; le colonne orarie sono individuate per pattern `H:MM` (tollera l'eventuale colonna "Row Quality"); costruisci il timestamp da `date` + **posizione** dell'intervallo (l'etichetta "0:00" causa il "bug della mezzanotte"), senza localizzazione del fuso.
-- **Memoria**: il melt sull'intero dataset (~39M righe) è pesante. Su macchine con poca RAM, selezionare i 4 Customer **prima** del melt (le funzioni di `prepare.py` si applicano poi al sottoinsieme).
+- **Memoria (RISOLTO)**: il melt su tutti i ~300 Customer espande ~39M righe e andava in OOM. `prepare.py` ora **filtra i 4 Customer prima del melt** (`select_customers`, default `PINNED_CUSTOMERS=[1,3,299,300]`) → picco RAM ~0.9 GB; `assign_nodes` mappa Customer→nodo in modo **deterministico** (la selezione "per completezza" era ambigua: decine di Customer con copertura piena 1096 giorni → pari merito). Output identico al committato.
 - **ML**: classificazione a 3 classi (surplus/neutro/deficit) come target primario; **split temporale, mai casuale** (train < `2012-07-01`, test ≥). `export_model.py` genera `model.h`; va verificata la **parità Python↔C** su ≥100 campioni. Il notebook deve citare dataset Ausgrid + licenza CC BY 3.0 AU + link.
 
 ## Misurazione metriche (scelta non ovvia)
@@ -96,7 +98,7 @@ La **latenza** si misura come **RTT del CoAP CON lato cloud** (`System.nanoTime(
 
 ## Comandi
 
-- **Pipeline dati** (funzionante): `python data/prepare.py --raw data/raw --out data/processed` → genera `nodes.parquet` + `node_data.h`. Richiede `pandas` + `pyarrow`.
+- **Pipeline dati** (funzionante): `python data/prepare.py --raw data/raw --out data/processed` → genera `nodes.parquet` + `node_data.h`. Richiede `pandas` + `pyarrow`. I 4 nodi sono fissati (`--customers 1,3,299,300` di default) e filtrati **prima** del `melt` (no OOM).
 - **Cloud Java**: `cd cloud && mvn -q compile` / `mvn package` (genera il jar). `App.java` è ancora lo stub di Fase 0.
 - **Nodi**: build in Cooja sulla piattaforma `cooja` (`cd firmware/prosumer && make TARGET=cooja`, override `CONTIKI=...`). Border router stock `rpl-border-router` + `tunslip6`; gate di sanity `ping6 fd00::202`.
 - **Broker/test manuali**: `mosquitto_sub` / `mosquitto_pub`; client `coap` CLI per GET/POST/PUT sulle risorse del nodo.

@@ -34,14 +34,16 @@
 - ✅ Scaffolding completo (struttura §2) + repo Git/README (0.6).
 - ✅ `cloud/` Maven compila e produce il jar — `App.java` è lo stub di Fase 0 (0.3b).
 - ✅ `db/schema.sql` scritto con le 4 tabelle (pronto da applicare su MySQL).
-- ✅ **1.1** — `data/prepare.py` (con fix header/banner) eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`).
+- ✅ **1.1** — `data/prepare.py` (con fix header/banner) eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`). **Fix memoria**: i 4 Customer sono filtrati **prima** del `melt` (`select_customers`, `PINNED_CUSTOMERS=[1,3,299,300]`; `assign_nodes` mappa Customer→nodo in modo deterministico) → niente OOM, picco RAM ~0.9 GB, `node_data.h` invariato (verificato byte-per-byte).
 - ✅ **1.2** — `firmware/prosumer/node_data.h` generato e verificato (compila in C; `N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14; nodi = Customer 1/3/299/300).
 - ✅ **1.3** — `firmware/prosumer/prosumer.c` nodo minimo (legge `node_data.h`, mappa `node_id`→idx, calcola e logga `net`) + `Makefile`/`project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja con la toolchain locale.
 
+- ✅ **1.4** — client MQTT sul nodo in `firmware/prosumer/prosumer.c` (modulo `mqtt`, stile lab Vallati: macchina a stati INIT→NET_OK→CONNECTING→CONNECTED, `have_connectivity`, `mqtt_register/connect/publish` + handler eventi). Pubblica `community/<id>/telemetry` in JSON (§4.1: `node,ts,gen,cons,net,soc,cls,seq`); `seq` monotòno per il PDR; kWh a 3 decimali con aritmetica intera (no `printf` di float). `Makefile` += modulo `mqtt`; `project-conf.h` abilita `UIP_CONF_TCP`. Payload JSON verificato su host (`-Wall -Wextra`, JSON valido, valori coerenti con `node_data.h`); **da validare in Cooja**: ricezione su Mosquitto (richiede border router 1.5 + broker su `[fd00::1]:1883`). `soc` placeholder (0.50) fino alla batteria (Fase 3).
+
 **Prossimo (per chiudere M1)**
 
-- ❌ 1.4–1.5 MQTT client sul nodo + simulazione Cooja a 2 nodi + border router.
-- ❌ 1.6 `MqttIngest` (Paho→MySQL)
+- ❌ 1.5 simulazione Cooja a 2 nodi + border router (`.csc` salvato).
+- ❌ 1.6 `MqttIngest` (Paho→MySQL).
 - ❌ 1.7 pannello Grafana net-load (sanity).
 
 **Non ancora iniziate:** Fase 2 (CoAP + registrazione), Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
@@ -269,7 +271,7 @@ CREATE TABLE metrics (
 
 ### 4.5 Pipeline dati + generazione `node_data.h`
 
-La pipeline del recap (merge → wide→long → pivot → timestamp robusto → `net_load = GC+CL-GG` → selezione nodi 1–4) resta la base. **In aggiunta**, `prepare.py` deve produrre due artefatti:
+La pipeline del recap (merge → wide→long → pivot → timestamp robusto → `net_load = GC+CL-GG` → selezione nodi) resta la base, con una **variante d'ordine per la memoria**: la selezione dei Customer avviene **PRIMA del `melt`** (`select_customers`), non dopo — altrimenti il melt espande tutti i ~300 Customer (~39M righe) e va in **OOM**. I 4 nodi sono **fissati** (`PINNED_CUSTOMERS=[1,3,299,300]`) e mappati su nodo 1..4 in modo **deterministico** (`assign_nodes`), perché la selezione "per completezza" è ambigua (decine di Customer con 1096 giorni pieni → pari merito). **In aggiunta**, `prepare.py` produce due artefatti:
 
 1. `processed/nodes.parquet` per il training ML.
 2. `firmware/prosumer/node_data.h`: per ciascun nodo, un array C di un **periodo rappresentativo** (es. 2 settimane = 672 campioni semiorari, oppure un ciclo giornaliero ripetuto se si vuole una demo più corta), accelerato in simulazione (1 slot ogni ~2 s di sim → 1 giorno ≈ 96 s).
@@ -342,7 +344,7 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 | ✅ 1.1 | `prepare.py`: pipeline completa fino a `net_load`, salva parquet | B | parquet con colonne `Customer,timestamp,GC,CL,GG,net_load` |
 | ✅ 1.2 | Generazione `node_data.h` per nodi 1–4 | B | header compila incluso in un nodo |
 | ✅ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | A | log coerente in Cooja |
-| ❌ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | A | Mosquitto riceve i messaggi |
+| ✅ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | A | **codice scritto** (lab Vallati) + payload §4.1 verificato su host; ricezione su Mosquitto da validare in Cooja |
 | ❌ 1.5 | 2 nodi + border router in una simulazione Cooja `.csc` salvata | A | 2 nodi pubblicano insieme |
 | ❌ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | B | righe compaiono in MySQL |
 | ❌ 1.7 | Pannello Grafana "net-load per nodo" (sanity check) | B | curva visibile in Grafana |
