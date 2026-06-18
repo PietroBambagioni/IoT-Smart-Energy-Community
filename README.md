@@ -19,7 +19,7 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 
 ## Codice dei prof (`file_prof/`)
 
-`file_prof/` contiene i **lab dei docenti** (Righetti: Contiki-NG/Cooja/CoAP; Vallati: MQTT/ML/CoAP/Data). **Prima di implementare ogni fase, leggi il lab corrispondente e segui SOLO i costrutti/stile mostrati lì** (codice difendibile all'esame). Es.: sui nodi si usa `printf` (non `LOG_*`) ed `etimer`, come nei lab Righetti.
+`file_prof/` contiene i **lab dei docenti** (Righetti: Contiki-NG/Cooja/CoAP; Vallati: MQTT/ML/CoAP/Data). **Prima di implementare ogni fase, leggi il lab corrispondente e usalo come *base*** (senza inventare soluzioni strane o complicate; codice difendibile all'esame). Es.: sui nodi si usa `printf` (non `LOG_*`) ed `etimer`, come nei lab Righetti. Scelte decise: storage **MySQL**, cloud **Java**.
 
 ## Struttura del repository
 

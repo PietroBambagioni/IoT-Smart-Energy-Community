@@ -20,14 +20,14 @@ Prima di implementare qualsiasi cosa, leggi `Implementation_Plan_ComunitaP2P.md`
 
 ## Codice dei prof (`file_prof/`) — da seguire PRIMA di implementare
 
-La cartella `file_prof/` contiene i **lab dei docenti** (Righetti: Contiki-NG/Cooja/CoAP; Vallati: MQTT/ML/CoAP client/Data & Display). **Regola vincolante: prima di scrivere o modificare il codice di una fase, leggi il lab corrispondente e usa SOLO i costrutti/API/stile mostrati lì** (codice difendibile all'esame).
+La cartella `file_prof/` contiene i **lab dei docenti** (Righetti: Contiki-NG/Cooja/CoAP; Vallati: MQTT/ML/CoAP client/Data & Display). **Regola: usa il codice e lo stile dei lab come *base di riferimento*** — leggi il lab corrispondente prima di implementare una fase e parti da lì, **senza inventare soluzioni strane o inutilmente complicate**. Non serve usare *solo* il codice dei prof, ma deve restarne la base (codice difendibile all'esame).
 
 - **Nodi (C, Contiki-NG)** → `file_prof/Righetti`. Output su seriale con **`printf`** (`#include <stdio.h>`), **non** le macro `LOG_*`. Timer con **etimer** (`etimer_set` / `etimer_expired` / `etimer_reset`). Makefile minimale (`CONTIKI_PROJECT`, `CONTIKI`, `include $(CONTIKI)/Makefile.include`). `random_rand()` per simulare sensori.
 - **MQTT / ML / CoAP client / dashboard** → `file_prof/Vallati`.
 
-Divergenze note da riconciliare coi lab **prima** delle relative fasi:
-- **Storage**: il bando impone **MySQL**, ma il LAB 06 dei prof usa **InfluxDB** (+ Grafana). La dashboard Grafana funziona con entrambi; decidere quale seguire (il bando vince sul requisito).
-- **Linguaggio cloud**: il piano usa **Java** (Paho+Californium), ma i lab MQTT/CoAP dei prof sono verosimilmente in **Python** (paho-mqtt/aiocoap, come nel recap originale). Se la regola "solo codice dei prof" è stretta, valutare il ritorno a Python lato cloud — **da verificare leggendo i lab Vallati prima della Fase 1.6 / Fase 3.**
+Scelte già **decise** (non re-litigare):
+- **Storage = MySQL** (come da bando). Il LAB 06 dei prof usa InfluxDB, ma Grafana funziona con entrambi: si segue MySQL.
+- **Cloud = Java** (Paho + Californium). I lab mostrano Paho anche in Python, ma il gruppo ha scelto **Java** consapevolmente (Paho visto sia in Java sia in Python): è una decisione, non una divergenza.
 
 ## Cos'è il progetto
 
