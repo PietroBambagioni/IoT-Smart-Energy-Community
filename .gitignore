@@ -4,6 +4,9 @@ data/processed/*.parquet
 # Header C generati dalla pipeline
 firmware/prosumer/node_data.h
 
+# Build dei mote Contiki-NG/Cooja
+firmware/prosumer/build/
+
 # Build Java / Maven
 cloud/target/
 *.class
