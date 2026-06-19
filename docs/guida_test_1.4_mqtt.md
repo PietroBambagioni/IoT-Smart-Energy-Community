@@ -1,4 +1,4 @@
-# Guida operativa — test fino al punto 1.5 (telemetria MQTT, 1 e 2 nodi)
+# Guida operativa — test fino al punto 1.6 (telemetria MQTT 1/2 nodi + ingest cloud→MySQL)
 
 Procedura **verificata** per far girare la catena completa Nodo Cooja → Border Router →
 Mosquitto → subscriber, fino alla validazione del punto **1.5** (telemetria MQTT del nodo
@@ -176,6 +176,50 @@ Checklist:
 
 ---
 
+## 6. Cloud ingest → MySQL (1.6)
+
+La Cloud App Java (`cloud/`) si sottoscrive a `community/+/telemetry` (Paho), deserializza il
+JSON (Jackson) e inserisce in `measurements` via JDBC + HikariCP. Gira **sull'host**, accanto a
+Mosquitto e MySQL.
+
+**Prerequisiti:** Mosquitto attivo (§3) e MySQL up con lo schema applicato.
+
+```bash
+# 1. DB + utente + schema (task 0.4) — il primo comando chiede la password di root
+mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS comunita; \
+  CREATE USER IF NOT EXISTS 'comunita'@'localhost' IDENTIFIED BY 'comunita'; \
+  GRANT ALL ON comunita.* TO 'comunita'@'localhost'; FLUSH PRIVILEGES;"
+mysql -u comunita -pcomunita comunita < db/schema.sql
+
+# 2. build + avvio cloud
+cd cloud && mvn -q package && java -jar target/cloud-0.1.0.jar
+#   atteso: "MqttIngest: connesso, sub community/+/telemetry"
+
+# 3. inietta telemetria di prova (senza Cooja) — da un altro terminale
+mosquitto_pub -h ::1 -t community/1/telemetry \
+  -m '{"node":1,"ts":42,"gen":0.42,"cons":0.31,"net":-0.11,"soc":0.50,"cls":"surplus","seq":0}'
+
+# 4. verifica le righe
+mysql -u comunita -pcomunita comunita -e "SELECT node,ts,net_load,seq FROM measurements ORDER BY node,seq;"
+```
+
+In alternativa al passo 3, apri la simulazione a 2 nodi (`community-2nodes.csc`, §1) con `tunslip6`:
+le righe per `node=1,2` compaiono da sole.
+
+Checklist 1.6:
+- ✅ `MqttIngest` logga `ingest community/<id>/telemetry -> node=.. seq=.. net=..` per ogni messaggio.
+- ✅ Una riga in `measurements` per telemetria (`net_load = net`, `ts = NOW()` lato DB).
+- ✅ Payload malformato → `messaggio scartato`, l'ingest **non** si interrompe.
+
+> **Gotcha broker (host):** il client cloud usa `tcp://[::1]:1883` (`config.yaml`). Mosquitto ha il
+> listener IPv6 (`::`); `localhost` risolve a IPv4 e viene **rifiutato**, `fd00::1` è l'indirizzo
+> lato-tunnel (per il mote, non per l'host).
+
+Chiusura: **Ctrl-C** (lo shutdown hook chiude ingest + pool DB; un kill esterno fa uscire la JVM con
+codice `128+segnale`, è normale per un servizio che gira all'infinito).
+
+---
+
 ## Riepilogo per terminale
 
 | # | Terminale | Comando chiave |
@@ -185,8 +229,9 @@ Checklist:
 | 2 | tunslip6 | `sudo ./tunslip6 -a 127.0.0.1 -p 60001 -t utun11 fd00::1/64` |
 | 3 | broker | `mosquitto -v -c /tmp/mosq-iot.conf` |
 | 4 | subscriber | `mosquitto_sub -h ::1 -t 'community/#' -v` |
+| 5 | cloud (1.6) | `java -jar cloud/target/cloud-0.1.0.jar` → righe in `measurements` |
 
-**Ordine di avvio:** build → Cooja+sim+SerialSocket → `tunslip6` → Mosquitto → `mosquitto_sub`.
+**Ordine di avvio:** build → Cooja+sim+SerialSocket → `tunslip6` → Mosquitto → `mosquitto_sub` (e/o cloud jar per l'ingest in MySQL).
 
 ---
 

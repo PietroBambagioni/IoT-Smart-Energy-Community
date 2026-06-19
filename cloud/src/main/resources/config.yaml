@@ -1,7 +1,7 @@
 # Configurazione runtime della Cloud App (§2 del piano).
 
 mqtt:
-  broker: "tcp://[fd00::1]:1883"   # Mosquitto raggiungibile via tun
+  broker: "tcp://[::1]:1883"   # Mosquitto sull'host (listener IPv6 ::): da host usa ::1, NON fd00::1 (lato-tun, per il mote) né localhost (→IPv4, rifiutato)
   client_id: "comunita-cloud"
   topics:
     registry: "community/registry"

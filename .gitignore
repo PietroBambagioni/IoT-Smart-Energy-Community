@@ -6,6 +6,7 @@ firmware/prosumer/build/
 
 # Build Java / Maven
 cloud/target/
+cloud/dependency-reduced-pom.xml
 *.class
 
 # Python
