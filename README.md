@@ -9,14 +9,16 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 > (architettura §1, struttura §2, contratti §4, fasi §6). I path e i contratti lì definiti sono vincolanti.
 > Lo **stato di avanzamento** (✅/❌ per fase) è nella sezione dedicata del piano.
 
-## Stato (al 2026-06-18)
+## Stato (al 2026-06-19)
 
 - ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven che compila (stub).
 - ✅ `db/schema.sql` con le 4 tabelle.
 - ✅ **Fase 1.1–1.2** — pipeline dati eseguita: `data/processed/nodes.parquet` + `firmware/prosumer/node_data.h` generati e verificati (nodi = Customer 1/3/299/300). `prepare.py` filtra i 4 Customer **prima** del `melt` (fix memoria/OOM, picco RAM ~0.9 GB).
 - ✅ **Fase 1.3** — nodo minimo `firmware/prosumer/prosumer.c` (legge `node_data.h`, calcola e logga `net`) + `Makefile`/`project-conf.h`; logica verificata su host.
-- ✅ **Fase 1.4** — client MQTT sul nodo: pubblica `community/<id>/telemetry` in JSON (§4.1) seguendo il lab Vallati; payload verificato su host. Ricezione su Mosquitto + build in Cooja da validare con toolchain locale + border router.
-- ❌ Fase 1.5–1.7 (2 nodi + border router, `MqttIngest`→MySQL, pannello Grafana → milestone **M1**), Fasi 2–5, ML (§5).
+- ✅ **Fase 1.4** — client MQTT sul nodo, **validato end-to-end in Cooja**: build + border router + `tunslip6` + Mosquitto → `mosquitto_sub` riceve `community/<id>/telemetry` in JSON (§4.1) con `seq` crescente. Procedura completa e troubleshooting in [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
+- ✅ **Fase 1.5** — simulazione Cooja a **2 nodi prosumer + border router**, **validata end-to-end**: `.csc` salvato (`firmware/prosumer/community-2nodes.csc`) → `mosquitto_sub` riceve in parallelo `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti.
+- ✅ **Fase 1.6** — `MqttIngest` (Paho) **validato end-to-end**: Cloud App Java (`cloud/`) si sottoscrive a `community/+/telemetry`, deserializza il JSON (Jackson) e inserisce in `measurements` via JDBC + HikariCP. Run con Mosquitto + MySQL: 4 telemetrie (2 nodi) → 4 righe in `measurements`; payload malformato scartato senza crash. (Task 0.4 ✅: DB `comunita` + 4 tabelle.)
+- ❌ Fase 1.7 (pannello Grafana net-load → milestone **M1**; richiede Grafana + datasource MySQL), Fasi 2–5, ML (§5).
 
 ## Codice dei prof (`file_prof/`)
 
@@ -80,9 +82,17 @@ Build per Cooja (richiede Contiki-NG):
 cd firmware/prosumer
 make TARGET=cooja      # override percorso: make TARGET=cooja CONTIKI=/path/contiki-ng
 ```
-Border router stock `rpl-border-router` + `tunslip6` (prefisso `fd00::/64`);
-gate di sanity: `ping6 fd00::202`. Il broker Mosquitto deve essere in ascolto su `[fd00::1]:1883`;
-verifica la telemetria con `mosquitto_sub -h fd00::1 -t 'community/+/telemetry'`.
+Border router stock `rpl-border-router` + `tunslip6` (prefisso `fd00::/64`; su macOS scegli una unit
+`utun` libera, es. `-t utun11`); gate di sanity: `ping6 fd00::202:2:2:2` (l'indirizzo lo stampa il BR
+nei log `Server IPv6 addresses`). Avvia Mosquitto con un listener esplicito
+(`printf 'listener 1883 ::\nallow_anonymous true\n' > /tmp/mosq-iot.conf; mosquitto -v -c /tmp/mosq-iot.conf`):
+il nodo si connette a `[fd00::1]:1883`, mentre dall'host verifichi con `mosquitto_sub -h ::1 -t 'community/#' -v`
+(da host usa `::1`, **non** `fd00::1`).
+
+Per la **simulazione a 2 nodi** (Fase 1.5) apri in Cooja la scena salvata
+`firmware/prosumer/community-2nodes.csc` (2 prosumer id 1,2 + border router id 3; Serial Socket
+SERVER porta 60001 già configurato): `mosquitto_sub` riceve in parallelo `community/1` e `community/2`.
+Guida completa e troubleshooting: [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
 
 ## Dataset & licenza
 
