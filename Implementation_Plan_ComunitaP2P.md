@@ -26,7 +26,7 @@
 
 > **Codice dei prof (`file_prof/`)** — regola: prima di implementare ogni fase, leggere il lab corrispondente (Righetti = nodi Contiki-NG/CoAP; Vallati = MQTT/ML/CoAP/Data) e **usarlo come base**, senza inventare cose strane o complicate. Nodi: `printf` (non `LOG_*`) + `etimer`. Scelte **decise**: storage **MySQL** (il LAB 06 usa InfluxDB, ma si segue MySQL da bando); cloud **Java** (Paho+Californium; Paho visto anche in Python, ma si è scelto Java).
 
-> Legenda: ✅ = fatto (evidenza nel repo) · ❌ = da fare / non ancora nel repo.
+> Legenda: ✅ = fatto (evidenza nel repo) · 🟡 = parziale (artefatto nel repo, validazione runtime da eseguire a mano) · ❌ = da fare / non ancora nel repo.
 > I task d'**ambiente/runtime** (Cooja, Mosquitto, MySQL attivo, Grafana) non lasciano traccia in git: sono segnati ❌ dal punto di vista del repo, da spuntare a mano se già configurati in locale.
 
 **Fatto finora**
@@ -40,9 +40,10 @@
 
 - ✅ **1.4** — client MQTT sul nodo in `firmware/prosumer/prosumer.c` (modulo `mqtt`, stile lab Vallati: macchina a stati INIT→NET_OK→CONNECTING→CONNECTED, `have_connectivity`, `mqtt_register/connect/publish` + handler eventi). Pubblica `community/<id>/telemetry` in JSON (§4.1: `node,ts,gen,cons,net,soc,cls,seq`); `seq` monotòno per il PDR; kWh a 3 decimali con aritmetica intera (no `printf` di float). `Makefile` += modulo `mqtt`; `project-conf.h` abilita `UIP_CONF_TCP`. **Validato end-to-end in Cooja**: build mote + border router stock + `tunslip6` (`fd00::/64`) + Mosquitto su `[fd00::1]:1883` → log broker `Received PUBLISH from prosumer-1` e `mosquitto_sub -h ::1` riceve `community/1/telemetry` con JSON valido e `seq` crescente. Procedura completa + troubleshooting in `docs/guida_test_1.4_mqtt.md`. **Gotcha rete (macOS)**: Mosquitto con listener esplicito (`listener 1883 ::`), non default local-only; subscriber da host su `::1` (non `fd00::1`, indirizzo lato-tunnel — Appendice A della guida); `tunslip6` con unit `utun` libera (`-t utun11`). `soc` placeholder (0.50) fino alla batteria (Fase 3).
 
+- ✅ **1.5** — simulazione Cooja a 2 nodi prosumer + border router **validata end-to-end**. `.csc` salvato (`firmware/prosumer/community-2nodes.csc`, generato dalla GUI): 2 prosumer id 1,2 → nodi 1,2 + BR stock id 3 + `SerialSocketServer` `mote_arg=2` porta 60001 `bound` (riproducibile alla riapertura). `mosquitto_sub` riceve in parallelo `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti e crescenti.
+
 **Prossimo (per chiudere M1)**
 
-- ❌ 1.5 simulazione Cooja a 2 nodi prosumer + border router (`.csc` salvato). *Parziale*: la catena 1 prosumer + BR è già stata provata (vedi 1.4); manca il **secondo prosumer** e il salvataggio del `.csc`.
 - ❌ 1.6 `MqttIngest` (Paho→MySQL).
 - ❌ 1.7 pannello Grafana net-load (sanity).
 
@@ -345,7 +346,7 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 | ✅ 1.2 | Generazione `node_data.h` per nodi 1–4 | header compila incluso in un nodo |
 | ✅ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | log coerente in Cooja |
 | ✅ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | **validato end-to-end in Cooja**: BR + `tunslip6` + Mosquitto, `mosquitto_sub` riceve il payload §4.1 con `seq` crescente (guida in `docs/guida_test_1.4_mqtt.md`) |
-| ❌ 1.5 | 2 nodi prosumer + border router in una simulazione Cooja `.csc` salvata | 2 nodi pubblicano insieme (catena 1 nodo+BR già provata in 1.4; manca 2° prosumer + `.csc`) |
+| ✅ 1.5 | 2 nodi prosumer + border router in una simulazione Cooja `.csc` salvata | **Validato end-to-end.** `.csc` salvato (`firmware/prosumer/community-2nodes.csc`, generato dalla GUI): 2 prosumer id 1,2 (→ nodi 1,2 = Customer 1,3) via `[CONFIG_DIR]/prosumer.c` + BR stock id 3 via `[CONTIKI_DIR]/.../border-router.c` + `SerialSocketServer` `mote_arg=2` porta 60001 `bound` (riproducibile alla riapertura). Run: `tunslip6` + Mosquitto → `mosquitto_sub` riceve **entrambi** `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti e crescenti (procedura §1 in `docs/guida_test_1.4_mqtt.md`) |
 | ❌ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | righe compaiono in MySQL |
 | ❌ 1.7 | Pannello Grafana "net-load per nodo" (sanity check) | curva visibile in Grafana |
 

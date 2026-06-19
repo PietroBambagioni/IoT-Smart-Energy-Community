@@ -1,8 +1,9 @@
-# Guida operativa — test fino al punto 1.4 (telemetria MQTT del prosumer)
+# Guida operativa — test fino al punto 1.5 (telemetria MQTT, 1 e 2 nodi)
 
 Procedura **verificata** per far girare la catena completa Nodo Cooja → Border Router →
-Mosquitto → subscriber, fino alla validazione del punto **1.4** (client MQTT del nodo che
-pubblica la telemetria su `community/<id>/telemetry`).
+Mosquitto → subscriber, fino alla validazione del punto **1.5** (telemetria MQTT del nodo
+su `community/<id>/telemetry`, prima con **1 prosumer** poi con la simulazione a **2 nodi
++ border router** salvata in `firmware/prosumer/community-2nodes.csc`).
 
 Ambiente di riferimento: macOS, Contiki-NG in `~/contiki-ng`, repo del progetto, Mosquitto
 da Homebrew. Servono **4 terminali** + la GUI di Cooja.
@@ -41,13 +42,37 @@ crea solo il binario. Il tunnel SLIP è un processo separato (passo 2).
 cd ~/contiki-ng/tools/cooja
 ./gradlew run
 ```
-Nella GUI:
-1. **File → New simulation**.
-2. Aggiungi un mote **Cooja mote** con firmware `rpl-border-router/build/cooja/border-router.cooja`.
-3. Aggiungi un mote **Cooja mote** con `firmware/prosumer/build/cooja/prosumer.cooja`.
-4. **Start** della simulazione.
-5. Sul mote border router apri **Tools → Serial Socket (SERVER)** (porta default `60001`):
-   è il canale su cui `tunslip6` si aggancia.
+
+### Costruisci la simulazione e salvala come `.csc` (1.5)
+
+La simulazione a 2 nodi va **creata una volta nella GUI e salvata**: il file `.csc` è il
+formato di salvataggio di Cooja (è il deliverable del punto 1.5 — riproducibilità).
+
+1. **File → New simulation** (lascia il radio medium di default, UDGM).
+2. **Motes → Add motes → Create new mote type → Cooja mote**, sorgente
+   `firmware/prosumer/prosumer.c` → compila → aggiungi il mote, **Mote ID = 1**.
+3. Ripeti lo stesso tipo *prosumer* per un secondo mote, **Mote ID = 2**.
+4. **Add motes → Create new mote type → Cooja mote**, sorgente
+   `~/contiki-ng/examples/rpl-border-router/border-router.c` → aggiungi il mote, **Mote ID = 3**.
+5. Disponi i 3 mote entro la portata radio (~50 m: il border router al centro).
+6. Sul mote border router: **Tools → Serial Socket (SERVER)**, porta `60001`.
+7. **File → Save simulation as…** → `firmware/prosumer/community-2nodes.csc`.
+8. **Start**.
+
+| Mote (indice) | id | Firmware | Ruolo |
+|---|---|---|---|
+| 0 | 1 | `prosumer.c` | **nodo 1** (Customer 1) → `community/1/telemetry` |
+| 1 | 2 | `prosumer.c` | **nodo 2** (Customer 3) → `community/2/telemetry` |
+| 2 | 3 | `border-router.c` | border router (root RPL + SLIP) |
+
+> Numerazione: `prosumer.c` mappa `idx = (node_id-1) % N_NODES`, quindi i mote id 1 e 2
+> diventano i nodi logici 1 e 2 (Customer 1 e 3 di `node_data.h`). Il border router
+> esegue `border-router.c`, non `prosumer.c`: il suo id (3) non entra nei dati.
+
+Una volta salvato, le volte successive basta **File → Open simulation** →
+`community-2nodes.csc`: Cooja ricompila i firmware e ricrea la scena (incluso il Serial
+Socket). Il `.csc` salva i *path sorgente* + i comandi `make`, non i binari (i `build/`
+restano gitignorati).
 
 ---
 
@@ -132,6 +157,14 @@ Received PUBLISH from prosumer-1 (... 'community/1/telemetry', ...)
 ```
 community/1/telemetry {"node":1,"ts":...,"gen":...,"cons":...,"net":...,"soc":0.500,"cls":"...","seq":N}
 ```
+
+> **Con la simulazione a 2 nodi (1.5)** il subscriber riceve in parallelo **entrambi** i
+> topic, con `seq` che cresce indipendentemente per nodo:
+> ```
+> community/1/telemetry {"node":1,...,"seq":N}
+> community/2/telemetry {"node":2,...,"seq":M}
+> ```
+> Il border router è il terzo mote (id 3): non pubblica telemetria, instrada soltanto.
 
 Checklist:
 - ✅ Connessione MQTT stabile (`connesso al broker`, niente loop di retry).

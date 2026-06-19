@@ -16,7 +16,8 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 - ✅ **Fase 1.1–1.2** — pipeline dati eseguita: `data/processed/nodes.parquet` + `firmware/prosumer/node_data.h` generati e verificati (nodi = Customer 1/3/299/300). `prepare.py` filtra i 4 Customer **prima** del `melt` (fix memoria/OOM, picco RAM ~0.9 GB).
 - ✅ **Fase 1.3** — nodo minimo `firmware/prosumer/prosumer.c` (legge `node_data.h`, calcola e logga `net`) + `Makefile`/`project-conf.h`; logica verificata su host.
 - ✅ **Fase 1.4** — client MQTT sul nodo, **validato end-to-end in Cooja**: build + border router + `tunslip6` + Mosquitto → `mosquitto_sub` riceve `community/<id>/telemetry` in JSON (§4.1) con `seq` crescente. Procedura completa e troubleshooting in [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
-- ❌ Fase 1.5–1.7 (2 nodi prosumer + `.csc` salvato, `MqttIngest`→MySQL, pannello Grafana → milestone **M1**), Fasi 2–5, ML (§5).
+- ✅ **Fase 1.5** — simulazione Cooja a **2 nodi prosumer + border router**, **validata end-to-end**: `.csc` salvato (`firmware/prosumer/community-2nodes.csc`) → `mosquitto_sub` riceve in parallelo `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti.
+- ❌ Fase 1.6–1.7 (`MqttIngest`→MySQL, pannello Grafana net-load → milestone **M1**), Fasi 2–5, ML (§5).
 
 ## Codice dei prof (`file_prof/`)
 
@@ -85,7 +86,12 @@ Border router stock `rpl-border-router` + `tunslip6` (prefisso `fd00::/64`; su m
 nei log `Server IPv6 addresses`). Avvia Mosquitto con un listener esplicito
 (`printf 'listener 1883 ::\nallow_anonymous true\n' > /tmp/mosq-iot.conf; mosquitto -v -c /tmp/mosq-iot.conf`):
 il nodo si connette a `[fd00::1]:1883`, mentre dall'host verifichi con `mosquitto_sub -h ::1 -t 'community/#' -v`
-(da host usa `::1`, **non** `fd00::1`). Guida completa: [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
+(da host usa `::1`, **non** `fd00::1`).
+
+Per la **simulazione a 2 nodi** (Fase 1.5) apri in Cooja la scena salvata
+`firmware/prosumer/community-2nodes.csc` (2 prosumer id 1,2 + border router id 3; Serial Socket
+SERVER porta 60001 già configurato): `mosquitto_sub` riceve in parallelo `community/1` e `community/2`.
+Guida completa e troubleshooting: [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
 
 ## Dataset & licenza
 
