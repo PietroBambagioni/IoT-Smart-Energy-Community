@@ -22,7 +22,7 @@
 
 ---
 
-## Stato di avanzamento (al 2026-06-18)
+## Stato di avanzamento (al 2026-06-19)
 
 > **Codice dei prof (`file_prof/`)** — regola: prima di implementare ogni fase, leggere il lab corrispondente (Righetti = nodi Contiki-NG/CoAP; Vallati = MQTT/ML/CoAP/Data) e **usarlo come base**, senza inventare cose strane o complicate. Nodi: `printf` (non `LOG_*`) + `etimer`. Scelte **decise**: storage **MySQL** (il LAB 06 usa InfluxDB, ma si segue MySQL da bando); cloud **Java** (Paho+Californium; Paho visto anche in Python, ma si è scelto Java).
 
@@ -38,11 +38,11 @@
 - ✅ **1.2** — `firmware/prosumer/node_data.h` generato e verificato (compila in C; `N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14; nodi = Customer 1/3/299/300).
 - ✅ **1.3** — `firmware/prosumer/prosumer.c` nodo minimo (legge `node_data.h`, mappa `node_id`→idx, calcola e logga `net`) + `Makefile`/`project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja con la toolchain locale.
 
-- ✅ **1.4** — client MQTT sul nodo in `firmware/prosumer/prosumer.c` (modulo `mqtt`, stile lab Vallati: macchina a stati INIT→NET_OK→CONNECTING→CONNECTED, `have_connectivity`, `mqtt_register/connect/publish` + handler eventi). Pubblica `community/<id>/telemetry` in JSON (§4.1: `node,ts,gen,cons,net,soc,cls,seq`); `seq` monotòno per il PDR; kWh a 3 decimali con aritmetica intera (no `printf` di float). `Makefile` += modulo `mqtt`; `project-conf.h` abilita `UIP_CONF_TCP`. Payload JSON verificato su host (`-Wall -Wextra`, JSON valido, valori coerenti con `node_data.h`); **da validare in Cooja**: ricezione su Mosquitto (richiede border router 1.5 + broker su `[fd00::1]:1883`). `soc` placeholder (0.50) fino alla batteria (Fase 3).
+- ✅ **1.4** — client MQTT sul nodo in `firmware/prosumer/prosumer.c` (modulo `mqtt`, stile lab Vallati: macchina a stati INIT→NET_OK→CONNECTING→CONNECTED, `have_connectivity`, `mqtt_register/connect/publish` + handler eventi). Pubblica `community/<id>/telemetry` in JSON (§4.1: `node,ts,gen,cons,net,soc,cls,seq`); `seq` monotòno per il PDR; kWh a 3 decimali con aritmetica intera (no `printf` di float). `Makefile` += modulo `mqtt`; `project-conf.h` abilita `UIP_CONF_TCP`. **Validato end-to-end in Cooja**: build mote + border router stock + `tunslip6` (`fd00::/64`) + Mosquitto su `[fd00::1]:1883` → log broker `Received PUBLISH from prosumer-1` e `mosquitto_sub -h ::1` riceve `community/1/telemetry` con JSON valido e `seq` crescente. Procedura completa + troubleshooting in `docs/guida_test_1.4_mqtt.md`. **Gotcha rete (macOS)**: Mosquitto con listener esplicito (`listener 1883 ::`), non default local-only; subscriber da host su `::1` (non `fd00::1`, indirizzo lato-tunnel — Appendice A della guida); `tunslip6` con unit `utun` libera (`-t utun11`). `soc` placeholder (0.50) fino alla batteria (Fase 3).
 
 **Prossimo (per chiudere M1)**
 
-- ❌ 1.5 simulazione Cooja a 2 nodi + border router (`.csc` salvato).
+- ❌ 1.5 simulazione Cooja a 2 nodi prosumer + border router (`.csc` salvato). *Parziale*: la catena 1 prosumer + BR è già stata provata (vedi 1.4); manca il **secondo prosumer** e il salvataggio del `.csc`.
 - ❌ 1.6 `MqttIngest` (Paho→MySQL).
 - ❌ 1.7 pannello Grafana net-load (sanity).
 
@@ -169,9 +169,9 @@ comunita-p2p/
 
 | # | Task | Deliverable | Done quando |
 |---|---|---|---|
-| ❌ 0.1 | Installare Contiki-NG + toolchain, avviare Cooja, compilare `hello-world` su mote `cooja` | ambiente funzionante | un mote stampa su serial in Cooja |
-| ❌ 0.2 | Border router + `tunslip6`: pingare un nodo dall'host via IPv6 | `ping6 fd00::202` ok | risposta ICMP dal nodo |
-| ❌ 0.3 | Mosquitto installato; test pub/sub da CLI host | broker attivo | `mosquitto_sub`/`pub` ok |
+| ✅ 0.1 | Installare Contiki-NG + toolchain, avviare Cooja, compilare un mote `cooja` | ambiente funzionante | mote `prosumer` builda e stampa su serial in Cooja (vedi 1.4) |
+| ✅ 0.2 | Border router + `tunslip6`: raggiungere un nodo dall'host via IPv6 | `ping6 fd00::202:2:2:2` (indirizzo reale del BR) | tunnel `fd00::/64` attivo, MQTT mote→host funziona (vedi 1.4) |
+| ✅ 0.3 | Mosquitto installato; test pub/sub da CLI host | broker attivo | `mosquitto_sub`/`pub` ok su `::1`; broker riceve la telemetria del mote |
 | ✅ 0.3b | JDK 17 + Maven installati; scheletro progetto `cloud/` che compila (`mvn -q compile`) con le dipendenze Paho/Californium/Jackson/Connector-J/picocli | build vuota OK | `mvn package` genera il jar |
 | ❌ 0.4 | MySQL up, schema vuoto applicato (`schema.sql`) | DB pronto | 4 tabelle esistono |
 | ❌ 0.5 | Grafana up, datasource MySQL collegato | datasource OK | query di test ritorna righe |
@@ -344,8 +344,8 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 | ✅ 1.1 | `prepare.py`: pipeline completa fino a `net_load`, salva parquet | parquet con colonne `Customer,timestamp,GC,CL,GG,net_load` |
 | ✅ 1.2 | Generazione `node_data.h` per nodi 1–4 | header compila incluso in un nodo |
 | ✅ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | log coerente in Cooja |
-| ✅ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | **codice scritto** (lab Vallati) + payload §4.1 verificato su host; ricezione su Mosquitto da validare in Cooja |
-| ❌ 1.5 | 2 nodi + border router in una simulazione Cooja `.csc` salvata | 2 nodi pubblicano insieme |
+| ✅ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | **validato end-to-end in Cooja**: BR + `tunslip6` + Mosquitto, `mosquitto_sub` riceve il payload §4.1 con `seq` crescente (guida in `docs/guida_test_1.4_mqtt.md`) |
+| ❌ 1.5 | 2 nodi prosumer + border router in una simulazione Cooja `.csc` salvata | 2 nodi pubblicano insieme (catena 1 nodo+BR già provata in 1.4; manca 2° prosumer + `.csc`) |
 | ❌ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | righe compaiono in MySQL |
 | ❌ 1.7 | Pannello Grafana "net-load per nodo" (sanity check) | curva visibile in Grafana |
 
