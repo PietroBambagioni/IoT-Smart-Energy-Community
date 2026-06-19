@@ -4,10 +4,15 @@
 /*
  * project-conf.h — configurazione di progetto.
  *
- * Vuota per ora: il nodo minimo di Fase 1.3 (process + etimer + printf, come
- * nei lab dei prof) non richiede flag particolari. Le opzioni di rete
- * (MQTT, CoAP, RPL/6LoWPAN) verranno aggiunte nelle fasi successive seguendo
- * i lab in file_prof.
+ * Fase 1.4 (MQTT): il modulo `mqtt` di Contiki-NG usa TCP, che in Contiki-NG è
+ * disabilitato di default per risparmiare memoria. Lo si abilita qui.
+ * Sulla piattaforma `cooja` (mote nativo sull'host) non ci sono vincoli di ROM/RAM.
+ *
+ * Le opzioni di rete CoAP (Fase 2) e gli altri flag verranno aggiunti seguendo
+ * i lab in file_prof quando serviranno.
  */
+
+/* Abilita lo stack TCP di uIP (necessario al client MQTT). */
+#define UIP_CONF_TCP 1
 
 #endif /* PROJECT_CONF_H */

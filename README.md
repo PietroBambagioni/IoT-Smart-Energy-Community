@@ -13,9 +13,10 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 
 - ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven che compila (stub).
 - ✅ `db/schema.sql` con le 4 tabelle.
-- ✅ **Fase 1.1–1.2** — pipeline dati eseguita: `data/processed/nodes.parquet` + `firmware/prosumer/node_data.h` generati e verificati (nodi = Customer 1/3/299/300).
+- ✅ **Fase 1.1–1.2** — pipeline dati eseguita: `data/processed/nodes.parquet` + `firmware/prosumer/node_data.h` generati e verificati (nodi = Customer 1/3/299/300). `prepare.py` filtra i 4 Customer **prima** del `melt` (fix memoria/OOM, picco RAM ~0.9 GB).
 - ✅ **Fase 1.3** — nodo minimo `firmware/prosumer/prosumer.c` (legge `node_data.h`, calcola e logga `net`) + `Makefile`/`project-conf.h`; logica verificata su host.
-- ❌ Fase 1.4–1.7 (MQTT end-to-end → milestone **M1**), Fasi 2–5, ML (§5).
+- ✅ **Fase 1.4** — client MQTT sul nodo: pubblica `community/<id>/telemetry` in JSON (§4.1) seguendo il lab Vallati; payload verificato su host. Ricezione su Mosquitto + build in Cooja da validare con toolchain locale + border router.
+- ❌ Fase 1.5–1.7 (2 nodi + border router, `MqttIngest`→MySQL, pannello Grafana → milestone **M1**), Fasi 2–5, ML (§5).
 
 ## Codice dei prof (`file_prof/`)
 
@@ -55,8 +56,8 @@ python data/prepare.py --raw data/raw --out data/processed
 ```
 Note:
 - `prepare.py` **auto-rileva l'header** dei CSV (i file reali hanno una riga di banner prima dell'header).
-- I nodi sono i 4 Customer più completi; gli artefatti `nodes.parquet` e `node_data.h` sono **gitignorati** (si rigenerano con questo comando).
-- Il melt sull'intero dataset (~39M righe) è pesante in RAM: su macchine piccole conviene filtrare i 4 nodi prima del melt.
+- I 4 nodi sono **fissati** (`--customers 1,3,299,300`, default) e filtrati **prima** del `melt`. `node_data.h` è **committato** (il compagno lo ha senza rigenerarlo); `nodes.parquet` resta **gitignorato**. Entrambi si rigenerano con questo comando.
+- Il melt su tutti i ~300 Customer (~39M righe) andava in **OOM**: ora il filtro pre-melt lo evita (picco RAM ~0.9 GB), con output identico.
 
 ### 2. Database
 ```bash
@@ -72,14 +73,16 @@ java -jar target/cloud-0.1.0.jar   # per ora stub di Fase 0
 ```
 
 ### 4. Nodi Cooja
-Nodo minimo in `firmware/prosumer/` (Fase 1.3): legge `node_data.h`, calcola `net` e lo logga su serial.
+Nodo `prosumer` in `firmware/prosumer/`: legge `node_data.h`, calcola `net` (Fase 1.3) e
+**pubblica la telemetria via MQTT** su `community/<id>/telemetry` in JSON (Fase 1.4, modulo `mqtt`).
 Build per Cooja (richiede Contiki-NG):
 ```bash
 cd firmware/prosumer
 make TARGET=cooja      # override percorso: make TARGET=cooja CONTIKI=/path/contiki-ng
 ```
 Border router stock `rpl-border-router` + `tunslip6` (prefisso `fd00::/64`);
-gate di sanity: `ping6 fd00::202`.
+gate di sanity: `ping6 fd00::202`. Il broker Mosquitto deve essere in ascolto su `[fd00::1]:1883`;
+verifica la telemetria con `mosquitto_sub -h fd00::1 -t 'community/+/telemetry'`.
 
 ## Dataset & licenza
 

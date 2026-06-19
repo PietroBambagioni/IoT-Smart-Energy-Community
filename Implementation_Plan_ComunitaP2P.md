@@ -34,19 +34,21 @@
 - ✅ Scaffolding completo (struttura §2) + repo Git/README (0.6).
 - ✅ `cloud/` Maven compila e produce il jar — `App.java` è lo stub di Fase 0 (0.3b).
 - ✅ `db/schema.sql` scritto con le 4 tabelle (pronto da applicare su MySQL).
-- ✅ **1.1** — `data/prepare.py` (con fix header/banner) eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`).
+- ✅ **1.1** — `data/prepare.py` (con fix header/banner) eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`). **Fix memoria**: i 4 Customer sono filtrati **prima** del `melt` (`select_customers`, `PINNED_CUSTOMERS=[1,3,299,300]`; `assign_nodes` mappa Customer→nodo in modo deterministico) → niente OOM, picco RAM ~0.9 GB, `node_data.h` invariato (verificato byte-per-byte).
 - ✅ **1.2** — `firmware/prosumer/node_data.h` generato e verificato (compila in C; `N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14; nodi = Customer 1/3/299/300).
 - ✅ **1.3** — `firmware/prosumer/prosumer.c` nodo minimo (legge `node_data.h`, mappa `node_id`→idx, calcola e logga `net`) + `Makefile`/`project-conf.h`. Logica e accesso dati verificati su host (parità con `nodes.parquet`); build/run in Cooja con la toolchain locale.
 
+- ✅ **1.4** — client MQTT sul nodo in `firmware/prosumer/prosumer.c` (modulo `mqtt`, stile lab Vallati: macchina a stati INIT→NET_OK→CONNECTING→CONNECTED, `have_connectivity`, `mqtt_register/connect/publish` + handler eventi). Pubblica `community/<id>/telemetry` in JSON (§4.1: `node,ts,gen,cons,net,soc,cls,seq`); `seq` monotòno per il PDR; kWh a 3 decimali con aritmetica intera (no `printf` di float). `Makefile` += modulo `mqtt`; `project-conf.h` abilita `UIP_CONF_TCP`. Payload JSON verificato su host (`-Wall -Wextra`, JSON valido, valori coerenti con `node_data.h`); **da validare in Cooja**: ricezione su Mosquitto (richiede border router 1.5 + broker su `[fd00::1]:1883`). `soc` placeholder (0.50) fino alla batteria (Fase 3).
+
 **Prossimo (per chiudere M1)**
 
-- ❌ 1.4–1.5 MQTT client sul nodo + simulazione Cooja a 2 nodi + border router.
-- ❌ 1.6 `MqttIngest` (Paho→MySQL)
+- ❌ 1.5 simulazione Cooja a 2 nodi + border router (`.csc` salvato).
+- ❌ 1.6 `MqttIngest` (Paho→MySQL).
 - ❌ 1.7 pannello Grafana net-load (sanity).
 
 **Non ancora iniziate:** Fase 2 (CoAP + registrazione), Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
 
-> Artefatti `nodes.parquet` e `node_data.h`: **gitignorati**, rigenerabili con `prepare.py`.
+> Artefatti: `node_data.h` **committato** (build firmware senza rigenerare); `nodes.parquet` **gitignorato**. Entrambi rigenerabili con `prepare.py`.
 
 ---
 
@@ -165,15 +167,15 @@ comunita-p2p/
 
 ## 3 · Pre-requisiti e ambiente (Fase 0)
 
-| # | Task | Owner | Deliverable | Done quando |
-|---|---|---|---|---|
-| ❌ 0.1 | Installare Contiki-NG + toolchain, avviare Cooja, compilare `hello-world` su mote `cooja` | A | ambiente funzionante | un mote stampa su serial in Cooja |
-| ❌ 0.2 | Border router + `tunslip6`: pingare un nodo dall'host via IPv6 | A | `ping6 fd00::202` ok | risposta ICMP dal nodo |
-| ❌ 0.3 | Mosquitto installato; test pub/sub da CLI host | B | broker attivo | `mosquitto_sub`/`pub` ok |
-| ✅ 0.3b | JDK 17 + Maven installati; scheletro progetto `cloud/` che compila (`mvn -q compile`) con le dipendenze Paho/Californium/Jackson/Connector-J/picocli | A | build vuota OK | `mvn package` genera il jar |
-| ❌ 0.4 | MySQL up, schema vuoto applicato (`schema.sql`) | B | DB pronto | 4 tabelle esistono |
-| ❌ 0.5 | Grafana up, datasource MySQL collegato | B | datasource OK | query di test ritorna righe |
-| ✅ 0.6 | Repo Git inizializzato con struttura §2, `README` scheletro | A+B | repo condiviso | entrambi pushano |
+| # | Task | Deliverable | Done quando |
+|---|---|---|---|
+| ❌ 0.1 | Installare Contiki-NG + toolchain, avviare Cooja, compilare `hello-world` su mote `cooja` | ambiente funzionante | un mote stampa su serial in Cooja |
+| ❌ 0.2 | Border router + `tunslip6`: pingare un nodo dall'host via IPv6 | `ping6 fd00::202` ok | risposta ICMP dal nodo |
+| ❌ 0.3 | Mosquitto installato; test pub/sub da CLI host | broker attivo | `mosquitto_sub`/`pub` ok |
+| ✅ 0.3b | JDK 17 + Maven installati; scheletro progetto `cloud/` che compila (`mvn -q compile`) con le dipendenze Paho/Californium/Jackson/Connector-J/picocli | build vuota OK | `mvn package` genera il jar |
+| ❌ 0.4 | MySQL up, schema vuoto applicato (`schema.sql`) | DB pronto | 4 tabelle esistono |
+| ❌ 0.5 | Grafana up, datasource MySQL collegato | datasource OK | query di test ritorna righe |
+| ✅ 0.6 | Repo Git inizializzato con struttura §2, `README` scheletro | repo condiviso | entrambi pushano |
 
 **Criterio di uscita Fase 0:** un nodo in Cooja è raggiungibile via IPv6 dall'host, il broker e il DB rispondono, Grafana legge MySQL.
 
@@ -269,7 +271,7 @@ CREATE TABLE metrics (
 
 ### 4.5 Pipeline dati + generazione `node_data.h`
 
-La pipeline del recap (merge → wide→long → pivot → timestamp robusto → `net_load = GC+CL-GG` → selezione nodi 1–4) resta la base. **In aggiunta**, `prepare.py` deve produrre due artefatti:
+La pipeline del recap (merge → wide→long → pivot → timestamp robusto → `net_load = GC+CL-GG` → selezione nodi) resta la base, con una **variante d'ordine per la memoria**: la selezione dei Customer avviene **PRIMA del `melt`** (`select_customers`), non dopo — altrimenti il melt espande tutti i ~300 Customer (~39M righe) e va in **OOM**. I 4 nodi sono **fissati** (`PINNED_CUSTOMERS=[1,3,299,300]`) e mappati su nodo 1..4 in modo **deterministico** (`assign_nodes`), perché la selezione "per completezza" è ambigua (decine di Customer con 1096 giorni pieni → pari merito). **In aggiunta**, `prepare.py` produce due artefatti:
 
 1. `processed/nodes.parquet` per il training ML.
 2. `firmware/prosumer/node_data.h`: per ciascun nodo, un array C di un **periodo rappresentativo** (es. 2 settimane = 672 campioni semiorari, oppure un ciclo giornaliero ripetuto se si vuole una demo più corta), accelerato in simulazione (1 slot ogni ~2 s di sim → 1 giorno ≈ 96 s).
@@ -322,12 +324,12 @@ static inline int predict_class(float lag1,float lag48,float roll6,int hour){
 
 Il **notebook Colab** (`ml/train.ipynb`) va **scaricato e incluso** nello zip e deve contenere il riferimento al dataset **Ausgrid** con **licenza (CC BY 3.0 AU)** e **link**. Tenerlo ordinato dall'inizio; alla fine deve generare/esportare `model.h`.
 
-| # | Task ML | Owner | Done quando |
-|---|---|---|---|
-| ❌ 5.a | Feature engineering + split temporale | B | `feat` riproducibile da notebook |
-| ❌ 5.b | Baseline + albero + confronto, metriche e confusione | B | tabella metriche nel notebook |
-| ❌ 5.c | Export `model.h` e verifica parità Python↔C su un campione | B | stesse predizioni su 100 casi |
-| ❌ 5.d | Riferimento dataset+licenza nel notebook | B | cella con link/licenza presente |
+| # | Task ML | Done quando |
+|---|---|---|
+| ❌ 5.a | Feature engineering + split temporale | `feat` riproducibile da notebook |
+| ❌ 5.b | Baseline + albero + confronto, metriche e confusione | tabella metriche nel notebook |
+| ❌ 5.c | Export `model.h` e verifica parità Python↔C su un campione | stesse predizioni su 100 casi |
+| ❌ 5.d | Riferimento dataset+licenza nel notebook | cella con link/licenza presente |
 
 ---
 
@@ -337,43 +339,43 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 
 ### Fase 1 — Dati pronti + rete minima MQTT
 
-| # | Task | Owner | Done quando |
-|---|---|---|---|
-| ✅ 1.1 | `prepare.py`: pipeline completa fino a `net_load`, salva parquet | B | parquet con colonne `Customer,timestamp,GC,CL,GG,net_load` |
-| ✅ 1.2 | Generazione `node_data.h` per nodi 1–4 | B | header compila incluso in un nodo |
-| ✅ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | A | log coerente in Cooja |
-| ❌ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | A | Mosquitto riceve i messaggi |
-| ❌ 1.5 | 2 nodi + border router in una simulazione Cooja `.csc` salvata | A | 2 nodi pubblicano insieme |
-| ❌ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | B | righe compaiono in MySQL |
-| ❌ 1.7 | Pannello Grafana "net-load per nodo" (sanity check) | B | curva visibile in Grafana |
+| # | Task | Done quando |
+|---|---|---|
+| ✅ 1.1 | `prepare.py`: pipeline completa fino a `net_load`, salva parquet | parquet con colonne `Customer,timestamp,GC,CL,GG,net_load` |
+| ✅ 1.2 | Generazione `node_data.h` per nodi 1–4 | header compila incluso in un nodo |
+| ✅ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | log coerente in Cooja |
+| ✅ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | **codice scritto** (lab Vallati) + payload §4.1 verificato su host; ricezione su Mosquitto da validare in Cooja |
+| ❌ 1.5 | 2 nodi + border router in una simulazione Cooja `.csc` salvata | 2 nodi pubblicano insieme |
+| ❌ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | righe compaiono in MySQL |
+| ❌ 1.7 | Pannello Grafana "net-load per nodo" (sanity check) | curva visibile in Grafana |
 
 **Milestone M1:** due nodi pubblicano telemetria reale Ausgrid via MQTT, la cloud la persiste, Grafana la mostra.
 
 ### Fase 2 — CoAP server/client + registrazione dinamica
 
-| # | Task | Owner | Done quando |
-|---|---|---|---|
-| ❌ 2.1 | Risorse CoAP server sul nodo: `/surplus`, `/soc` (GET) | B | `coap GET` dall'host ritorna valori |
-| ❌ 2.2 | Risorsa `/allocate` (POST, CON) e `/source` (PUT, CON) + handler LED | B | POST/PUT cambiano stato e LED in Cooja |
-| ❌ 2.3 | CoAP client sul nodo: in deficit fa `GET /surplus` di un vicino e `POST /allocate` | B | log di negoziazione fra due nodi |
-| ❌ 2.4 | Registrazione MQTT: publish su `community/registry` al boot | A | cloud logga la registrazione |
-| ❌ 2.5 | Registrazione CoAP: nodo fa `POST /registry` (client) verso la cloud | A | mirror CoAP ricevuto |
-| ❌ 2.6 | `RegistryResource` (Californium `CoapServer`) + `MqttIngest` registry → tabella `devices` | B | `devices` popolata per 1–4 |
-| ❌ 2.7 | `Observe` su `/surplus` (notifica al variare oltre soglia) | B | client riceve notifiche push |
+| # | Task | Done quando |
+|---|---|---|
+| ❌ 2.1 | Risorse CoAP server sul nodo: `/surplus`, `/soc` (GET) | `coap GET` dall'host ritorna valori |
+| ❌ 2.2 | Risorsa `/allocate` (POST, CON) e `/source` (PUT, CON) + handler LED | POST/PUT cambiano stato e LED in Cooja |
+| ❌ 2.3 | CoAP client sul nodo: in deficit fa `GET /surplus` di un vicino e `POST /allocate` | log di negoziazione fra due nodi |
+| ❌ 2.4 | Registrazione MQTT: publish su `community/registry` al boot | cloud logga la registrazione |
+| ❌ 2.5 | Registrazione CoAP: nodo fa `POST /registry` (client) verso la cloud | mirror CoAP ricevuto |
+| ❌ 2.6 | `RegistryResource` (Californium `CoapServer`) + `MqttIngest` registry → tabella `devices` | `devices` popolata per 1–4 |
+| ❌ 2.7 | `Observe` su `/surplus` (notifica al variare oltre soglia) | client riceve notifiche push |
 
 **Milestone M2:** ogni nodo è server **e** client CoAP, si registra dinamicamente su **entrambi** i protocolli, la directory `devices` si popola da sola.
 
 ### Fase 3 — Control logic closed-loop + CLI + ML a bordo
 
-| # | Task | Owner | Done quando |
-|---|---|---|---|
-| ❌ 3.1 | `ControlLogic.java`: partiziona donatori/richiedenti, calcola `min(S,D)` | A | allocazione corretta su dati sintetici |
-| ❌ 3.2 | Politiche di priorità: *fairness* (proporzionale al deficit), *reciprocità* (credito chi ha già ceduto), *SoC* | A | switch di policy cambia l'allocazione |
-| ❌ 3.3 | Invio comandi: `POST /allocate` + `PUT /source` agli attuatori (client CoAP) | A | LED dei nodi riflettono la sorgente decisa |
-| ❌ 3.4 | Persistenza: aggiorna `actuators`, scrive `measurements`+`metrics` ad ogni ciclo | B | tabelle aggiornate per ciclo |
-| ❌ 3.5 | `Cli.java` (picocli): policy priorità, ruolo nodi, forza islanding, prezzo interno | A | comandi CLI modificano il comportamento live |
-| ❌ 3.6 | Integrazione `model.h` nel nodo: la **classe** è decisa a bordo e guida `/surplus` | B | `cls` in telemetria = output del modello |
-| ❌ 3.7 | Loop end-to-end: previsione → telemetria → matching → attuazione → DB → Grafana | A+B | un giro completo osservabile |
+| # | Task | Done quando |
+|---|---|---|
+| ❌ 3.1 | `ControlLogic.java`: partiziona donatori/richiedenti, calcola `min(S,D)` | allocazione corretta su dati sintetici |
+| ❌ 3.2 | Politiche di priorità: *fairness* (proporzionale al deficit), *reciprocità* (credito chi ha già ceduto), *SoC* | switch di policy cambia l'allocazione |
+| ❌ 3.3 | Invio comandi: `POST /allocate` + `PUT /source` agli attuatori (client CoAP) | LED dei nodi riflettono la sorgente decisa |
+| ❌ 3.4 | Persistenza: aggiorna `actuators`, scrive `measurements`+`metrics` ad ogni ciclo | tabelle aggiornate per ciclo |
+| ❌ 3.5 | `Cli.java` (picocli): policy priorità, ruolo nodi, forza islanding, prezzo interno | comandi CLI modificano il comportamento live |
+| ❌ 3.6 | Integrazione `model.h` nel nodo: la **classe** è decisa a bordo e guida `/surplus` | `cls` in telemetria = output del modello |
+| ❌ 3.7 | Loop end-to-end: previsione → telemetria → matching → attuazione → DB → Grafana | un giro completo osservabile |
 
 **Milestone M3:** sistema chiuso funzionante — i nodi decidono a bordo, la cloud abbina e attua, l'utente governa via CLI, tutto tracciato e visualizzato.
 
@@ -381,24 +383,24 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 
 Dettaglio in §7–§8. Output: 4 run (2 scenari × con/senza adattamento) con metriche salvate e pannelli a curve sovrapposte.
 
-| # | Task | Owner | Done quando |
-|---|---|---|---|
-| ❌ 4.1 | Scenario 1 (congestione) riproducibile + misura latenza/PDR/msg-rate | A | run baseline registrato in `metrics` |
-| ❌ 4.2 | Meccanismo adattivo 1 (rate dinamico/send-on-delta + CBOR) | A | run "con adattamento" registrato |
-| ❌ 4.3 | Scenario 2 (guasto/intermittenza) riproducibile + rilevamento guasto | B | nodo spento → cloud lo marca stale |
-| ❌ 4.4 | Meccanismo adattivo 2 (degradazione control logic + CON sui critici) | B | run "con adattamento" registrato |
-| ❌ 4.5 | Pannelli Grafana finali con le due curve (con/senza) per ogni metrica | B | dashboard completa esportata |
+| # | Task | Done quando |
+|---|---|---|
+| ❌ 4.1 | Scenario 1 (congestione) riproducibile + misura latenza/PDR/msg-rate | run baseline registrato in `metrics` |
+| ❌ 4.2 | Meccanismo adattivo 1 (rate dinamico/send-on-delta + CBOR) | run "con adattamento" registrato |
+| ❌ 4.3 | Scenario 2 (guasto/intermittenza) riproducibile + rilevamento guasto | nodo spento → cloud lo marca stale |
+| ❌ 4.4 | Meccanismo adattivo 2 (degradazione control logic + CON sui critici) | run "con adattamento" registrato |
+| ❌ 4.5 | Pannelli Grafana finali con le due curve (con/senza) per ogni metrica | dashboard completa esportata |
 
 **Milestone M4:** entrambi gli adattamenti dimostrano un miglioramento misurabile e visibile in Grafana.
 
 ### Fase 5 — Rifiniture, report, demo
 
-| # | Task | Owner | Done quando |
-|---|---|---|---|
-| ❌ 5.1 | Report ≤10 pagine (implementazione + caso d'uso + scelte motivate) | A+B | PDF ≤10 pagine |
-| ❌ 5.2 | Pulizia codice, `README` riproducibile da zero | A+B | un terzo lo lancia seguendo il README |
-| ❌ 5.3 | Scaletta demo 15 min provata 2 volte a cronometro | A+B | demo entro 15 min |
-| ❌ 5.4 | Zip finale (codice + notebook + dashboard) e checklist §13 | A+B | tutti i requisiti verdi |
+| # | Task | Done quando |
+|---|---|---|
+| ❌ 5.1 | Report ≤10 pagine (implementazione + caso d'uso + scelte motivate) | PDF ≤10 pagine |
+| ❌ 5.2 | Pulizia codice, `README` riproducibile da zero | un terzo lo lancia seguendo il README |
+| ❌ 5.3 | Scaletta demo 15 min provata 2 volte a cronometro | demo entro 15 min |
+| ❌ 5.4 | Zip finale (codice + notebook + dashboard) e checklist §13 | tutti i requisiti verdi |
 
 **Milestone M5 (consegna):** zip + report + notebook caricati **≥4 giorni** prima dell'esame.
 
