@@ -1,14 +1,6 @@
 # Dati grezzi Ausgrid (pesanti, NON committare) e artefatti generati
 data/processed/*.parquet
 
-# Build dei mote Contiki-NG/Cooja
-firmware/prosumer/build/
-
-# Build Java / Maven
-cloud/target/
-cloud/dependency-reduced-pom.xml
-*.class
-
 # Python
 __pycache__/
 *.py[cod]
