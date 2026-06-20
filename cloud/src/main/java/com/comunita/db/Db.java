@@ -17,14 +17,17 @@ import java.sql.SQLException;
 public final class Db implements AutoCloseable {
 
     /*
-     * measurements.ts è valorizzato con NOW() del server DB (orologio unico
-     * lato cloud): la telemetria porta un `ts` di sim-time, ma lo schema ha una
-     * sola colonna DATETIME e per il pannello Grafana (1.7) serve il tempo reale
-     * di arrivo. net_load = `net` del nodo (= cons - gen, già calcolato a bordo).
+     * measurements.ts = UTC_TIMESTAMP() del server DB (orologio unico lato cloud,
+     * in UTC): la telemetria porta un `ts` di sim-time, ma lo schema ha una sola
+     * colonna DATETIME e per il pannello Grafana (1.7) serve il tempo reale di
+     * arrivo. Si salva in UTC perché Grafana filtra i range in UTC: con NOW()
+     * (ora locale CEST) le righe risultavano 2 h nel futuro → "no data". Grafana
+     * mostra poi l'ora locale col fuso del browser. net_load = `net` del nodo
+     * (= cons - gen, già calcolato a bordo).
      */
     private static final String INSERT_MEASUREMENT =
             "INSERT INTO measurements (node, ts, gen, cons, net_load, soc, seq) "
-            + "VALUES (?, NOW(), ?, ?, ?, ?, ?)";
+            + "VALUES (?, UTC_TIMESTAMP(), ?, ?, ?, ?, ?)";
 
     private final HikariDataSource ds;
 

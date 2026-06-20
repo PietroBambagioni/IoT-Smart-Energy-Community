@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE TABLE IF NOT EXISTS measurements (
   id        BIGINT AUTO_INCREMENT PRIMARY KEY,
   node      INT,
-  ts        DATETIME,                -- timestamp (mappato da sim-time)
+  ts        DATETIME,                -- UTC, ora di arrivo lato cloud (UTC_TIMESTAMP()); UTC per Grafana
   gen       FLOAT,                   -- generazione PV (GG)
   cons      FLOAT,                   -- consumo (GC+CL)
   net_load  FLOAT,                   -- cons - gen

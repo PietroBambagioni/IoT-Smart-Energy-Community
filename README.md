@@ -9,7 +9,7 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 > (architettura §1, struttura §2, contratti §4, fasi §6). I path e i contratti lì definiti sono vincolanti.
 > Lo **stato di avanzamento** (✅/❌ per fase) è nella sezione dedicata del piano.
 
-## Stato (al 2026-06-19)
+## Stato (al 2026-06-20)
 
 - ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven che compila (stub).
 - ✅ `db/schema.sql` con le 4 tabelle.
@@ -18,7 +18,8 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 - ✅ **Fase 1.4** — client MQTT sul nodo, **validato end-to-end in Cooja**: build + border router + `tunslip6` + Mosquitto → `mosquitto_sub` riceve `community/<id>/telemetry` in JSON (§4.1) con `seq` crescente. Procedura completa e troubleshooting in [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
 - ✅ **Fase 1.5** — simulazione Cooja a **2 nodi prosumer + border router**, **validata end-to-end**: `.csc` salvato (`firmware/prosumer/community-2nodes.csc`) → `mosquitto_sub` riceve in parallelo `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti.
 - ✅ **Fase 1.6** — `MqttIngest` (Paho) **validato end-to-end**: Cloud App Java (`cloud/`) si sottoscrive a `community/+/telemetry`, deserializza il JSON (Jackson) e inserisce in `measurements` via JDBC + HikariCP. Run con Mosquitto + MySQL: 4 telemetrie (2 nodi) → 4 righe in `measurements`; payload malformato scartato senza crash. (Task 0.4 ✅: DB `comunita` + 4 tabelle.)
-- ❌ Fase 1.7 (pannello Grafana net-load → milestone **M1**; richiede Grafana + datasource MySQL), Fasi 2–5, ML (§5).
+- ✅ **Fase 1.7** — pannello Grafana **"Net-load per nodo"** validato sul flusso reale mote→MQTT→cloud→MySQL→Grafana (due curve, una per nodo) → **milestone M1 raggiunta**. `grafana/docker-compose.yml` avvia Grafana; datasource MySQL + pannello creati nella UI (export `grafana/dashboard.json` da committare). Guida: [`docs/guida_test_1.7_grafana.md`](docs/guida_test_1.7_grafana.md). **Gotcha fuso**: `ts` salvato in **UTC** + datasource *Session timezone = UTC* (altrimenti "no data").
+- ❌ Fasi 2–5 e ML (§5): CoAP + registrazione, control logic + CLI + ML a bordo, stress + adattivi, report/demo.
 
 ## Codice dei prof (`file_prof/`)
 
@@ -32,7 +33,7 @@ ml/          notebook Colab (train.ipynb) + export_model.py → model.h
 firmware/    nodi Cooja (prosumer/) + border router
 cloud/       Cloud App Java/Maven (MQTT ingest, CoAP server/client, control logic, CLI)
 db/          schema.sql (MySQL)
-grafana/     dashboard.json
+grafana/     docker-compose.yml (Grafana) + dashboard.json (export del pannello)
 experiments/ config Cooja + risultati per i 2 scenari di stress
 docs/        report + scaletta demo
 file_prof/   lab dei docenti (riferimento da seguire, NON codice del progetto)
@@ -71,7 +72,7 @@ mysql -u <user> -p < db/schema.sql
 cd cloud
 mvn -q compile        # build
 mvn package           # genera il jar eseguibile
-java -jar target/cloud-0.1.0.jar   # per ora stub di Fase 0
+java -jar target/cloud-0.1.0.jar   # avvia l'ingest MQTT→MySQL (Fase 1.6) — tienilo attivo durante la sim
 ```
 
 ### 4. Nodi Cooja
@@ -93,6 +94,25 @@ Per la **simulazione a 2 nodi** (Fase 1.5) apri in Cooja la scena salvata
 `firmware/prosumer/community-2nodes.csc` (2 prosumer id 1,2 + border router id 3; Serial Socket
 SERVER porta 60001 già configurato): `mosquitto_sub` riceve in parallelo `community/1` e `community/2`.
 Guida completa e troubleshooting: [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
+
+### 5. Grafana ✅ (Fase 1.7 — milestone M1)
+
+La dashboard legge da **MySQL**, quindi serve la **Cloud App in esecuzione** (sezione 3) che popola `measurements`.
+
+```bash
+cd grafana
+docker compose up -d   # Grafana 11 → http://localhost:3000 (admin/admin)
+```
+
+Nella UI: aggiungi il datasource **MySQL** (`host.docker.internal:3306`, db/user/pwd `comunita`) e imposta **Session timezone = `UTC`**; crea un pannello *Time series* con
+
+```sql
+SELECT ts AS time, CONCAT('node ', node) AS metric, net_load AS value
+FROM measurements WHERE $__timeFilter(ts) ORDER BY ts
+```
+
+e **Connect null values = Always**. Esporta poi la dashboard in `grafana/dashboard.json`.
+Dettagli e troubleshooting (fuso/"no data", linee spezzate, grant MySQL): [`docs/guida_test_1.7_grafana.md`](docs/guida_test_1.7_grafana.md).
 
 ## Dataset & licenza
 

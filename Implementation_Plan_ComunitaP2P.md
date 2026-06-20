@@ -22,7 +22,7 @@
 
 ---
 
-## Stato di avanzamento (al 2026-06-19)
+## Stato di avanzamento (al 2026-06-20)
 
 > **Codice dei prof (`file_prof/`)** — regola: prima di implementare ogni fase, leggere il lab corrispondente (Righetti = nodi Contiki-NG/CoAP; Vallati = MQTT/ML/CoAP/Data) e **usarlo come base**, senza inventare cose strane o complicate. Nodi: `printf` (non `LOG_*`) + `etimer`. Scelte **decise**: storage **MySQL** (il LAB 06 usa InfluxDB, ma si segue MySQL da bando); cloud **Java** (Paho+Californium; Paho visto anche in Python, ma si è scelto Java).
 
@@ -32,7 +32,7 @@
 **Fatto finora**
 
 - ✅ Scaffolding completo (struttura §2) + repo Git/README (0.6).
-- ✅ `cloud/` Maven compila e produce il jar — `App.java` è lo stub di Fase 0 (0.3b).
+- ✅ `cloud/` Maven compila e produce il jar (0.3b) — `App.java` dalla Fase 1.6 avvia l'ingest MQTT→MySQL (non più stub).
 - ✅ `db/schema.sql` scritto con le 4 tabelle (pronto da applicare su MySQL).
 - ✅ **1.1** — `data/prepare.py` (con fix header/banner) eseguito → `data/processed/nodes.parquet` (210.432 righe; colonne `Customer,node,timestamp,GC,CL,GG,net_load`). **Fix memoria**: i 4 Customer sono filtrati **prima** del `melt` (`select_customers`, `PINNED_CUSTOMERS=[1,3,299,300]`; `assign_nodes` mappa Customer→nodo in modo deterministico) → niente OOM, picco RAM ~0.9 GB, `node_data.h` invariato (verificato byte-per-byte).
 - ✅ **1.2** — `firmware/prosumer/node_data.h` generato e verificato (compila in C; `N_NODES=4`, `N_SLOTS=672`, finestra 2010-07-01→07-14; nodi = Customer 1/3/299/300).
@@ -46,9 +46,9 @@
 
 - ✅ **1.6** — `MqttIngest` (Paho) **validato end-to-end**. `cloud/` Java: `mqtt/MqttIngest` (sub `community/+/telemetry`, Jackson→POJO `model/Telemetry`), `db/Db` (HikariCP, insert in `measurements` con `ts=NOW()`, `net_load=net`), `Config` (SnakeYAML), `App` avvia l'ingest + shutdown hook. Run: jar + Mosquitto + MySQL → `mosquitto_pub` di 4 telemetrie (nodi 1,2; seq 0,1) → 4 righe in `measurements` con valori corretti; payload malformato **scartato** senza abbattere l'ingest. **Gotcha broker (host)**: il client cloud usa `tcp://[::1]:1883` (Mosquitto con listener IPv6 `::`); `localhost`→IPv4 viene **rifiutato**, `fd00::1` è lato-tun (per il mote).
 
-**Prossimo (per chiudere M1)**
+- ✅ **1.7** + ✅ **0.5** — pannello Grafana "Net-load per nodo" **validato end-to-end** sul flusso reale mote→MQTT→cloud→MySQL→Grafana (due curve per nodo, allineate al tempo reale). `grafana/docker-compose.yml` avvia Grafana; datasource MySQL e pannello creati **a mano nella UI** (export `grafana/dashboard.json` **ancora da committare** — unico residuo di M1). Guida `docs/guida_test_1.7_grafana.md`. **Gotcha**: (1) **fuso** — `measurements.ts` salvato in **UTC** (`Db.java` `UTC_TIMESTAMP()`) + datasource **Session timezone = `UTC`**, altrimenti Grafana piazza i punti ~2 h fuori → "no data"; (2) container→host: datasource su `host.docker.internal:3306` (non `localhost`), MySQL con `bind-address` raggiungibile e grant da `%`; (3) pannello: Format=**Time series**, **Connect null values=Always** (i due nodi pubblicano a secondi sfalsati); (4) la **Cloud App deve girare** (Grafana legge da MySQL, non da MQTT).
 
-- ❌ 1.7 pannello Grafana net-load (sanity) — richiede 0.5 (Grafana + datasource MySQL).
+**🎉 Milestone M1 raggiunta.**
 
 **Non ancora iniziate:** Fase 2 (CoAP + registrazione), Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
 
@@ -178,7 +178,7 @@ comunita-p2p/
 | ✅ 0.3 | Mosquitto installato; test pub/sub da CLI host | broker attivo | `mosquitto_sub`/`pub` ok su `::1`; broker riceve la telemetria del mote |
 | ✅ 0.3b | JDK 17 + Maven installati; scheletro progetto `cloud/` che compila (`mvn -q compile`) con le dipendenze Paho/Californium/Jackson/Connector-J/picocli | build vuota OK | `mvn package` genera il jar |
 | ✅ 0.4 | MySQL up, schema applicato (`schema.sql`) | DB pronto | 4 tabelle esistono (DB `comunita`, utente `comunita`) |
-| ❌ 0.5 | Grafana up, datasource MySQL collegato | datasource OK | query di test ritorna righe |
+| ✅ 0.5 | Grafana up, datasource MySQL collegato | datasource OK | **validato**: `grafana/docker-compose.yml`, datasource MySQL `host.docker.internal:3306` con **Session timezone = UTC**; il pannello net-load ritorna righe |
 | ✅ 0.6 | Repo Git inizializzato con struttura §2, `README` scheletro | repo condiviso | entrambi pushano |
 
 **Criterio di uscita Fase 0:** un nodo in Cooja è raggiungibile via IPv6 dall'host, il broker e il DB rispondono, Grafana legge MySQL.
@@ -241,7 +241,7 @@ CREATE TABLE devices (
 CREATE TABLE measurements (
   id        BIGINT AUTO_INCREMENT PRIMARY KEY,
   node      INT,
-  ts        DATETIME,                -- timestamp (mappato da sim-time)
+  ts        DATETIME,                -- UTC, ora di arrivo lato cloud (UTC_TIMESTAMP())
   gen       FLOAT,                   -- generazione PV (GG)
   cons      FLOAT,                   -- consumo (GC+CL)
   net_load  FLOAT,                   -- cons - gen
@@ -350,10 +350,10 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 | ✅ 1.3 | App `prosumer.c` minima: legge `node_data.h`, calcola `net`, stampa su serial | log coerente in Cooja |
 | ✅ 1.4 | MQTT client sul nodo: pubblica `community/<id>/telemetry` (solo JSON) | **validato end-to-end in Cooja**: BR + `tunslip6` + Mosquitto, `mosquitto_sub` riceve il payload §4.1 con `seq` crescente (guida in `docs/guida_test_1.4_mqtt.md`) |
 | ✅ 1.5 | 2 nodi prosumer + border router in una simulazione Cooja `.csc` salvata | **Validato end-to-end.** `.csc` salvato (`firmware/prosumer/community-2nodes.csc`, generato dalla GUI): 2 prosumer id 1,2 (→ nodi 1,2 = Customer 1,3) via `[CONFIG_DIR]/prosumer.c` + BR stock id 3 via `[CONTIKI_DIR]/.../border-router.c` + `SerialSocketServer` `mote_arg=2` porta 60001 `bound` (riproducibile alla riapertura). Run: `tunslip6` + Mosquitto → `mosquitto_sub` riceve **entrambi** `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti e crescenti (procedura §1 in `docs/guida_test_1.4_mqtt.md`) |
-| ✅ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | **Validato end-to-end.** `cloud/`: `MqttIngest` (sub `community/+/telemetry`) + `Db` (HikariCP, `INSERT ... VALUES(?,NOW(),...)`) + POJO `Telemetry` (Jackson) + `Config` (SnakeYAML); `App` avvia l'ingest. Run: jar + Mosquitto + MySQL → `mosquitto_pub` di 4 telemetrie (2 nodi) → 4 righe in `measurements` (`net_load`/`seq` corretti); payload malformato scartato senza crash |
-| ❌ 1.7 | Pannello Grafana "net-load per nodo" (sanity check) | curva visibile in Grafana |
+| ✅ 1.6 | `MqttIngest` (Paho): sub telemetria → insert JDBC in `measurements` | **Validato end-to-end.** `cloud/`: `MqttIngest` (sub `community/+/telemetry`) + `Db` (HikariCP, `INSERT ... VALUES(?,UTC_TIMESTAMP(),...)`) + POJO `Telemetry` (Jackson) + `Config` (SnakeYAML); `App` avvia l'ingest. Run: jar + Mosquitto + MySQL → `mosquitto_pub` di 4 telemetrie (2 nodi) → 4 righe in `measurements` (`net_load`/`seq` corretti); payload malformato scartato senza crash |
+| ✅ 1.7 | Pannello Grafana "net-load per nodo" (sanity check) | **Validato end-to-end**: due curve (una per nodo) sul flusso reale mote→MQTT→cloud→MySQL→Grafana. `grafana/docker-compose.yml` + datasource/pannello creati nella UI; export `grafana/dashboard.json` **ancora da committare**. Gotcha: `ts` in UTC + datasource Session timezone=UTC; Format=Time series; Connect null values=Always. Guida `docs/guida_test_1.7_grafana.md` |
 
-**Milestone M1:** due nodi pubblicano telemetria reale Ausgrid via MQTT, la cloud la persiste, Grafana la mostra.
+**Milestone M1** ✅ **raggiunta:** due nodi pubblicano telemetria reale Ausgrid via MQTT, la cloud la persiste in MySQL, Grafana la mostra (pannello net-load per nodo). Residuo: committare l'export `grafana/dashboard.json`.
 
 ### Fase 2 — CoAP server/client + registrazione dinamica
 
@@ -535,7 +535,7 @@ Coerente col recap, raffinata in proprietà di componente. *Coppia* = pair-progr
 | 2 meccanismi adattivi | rate dinamico/send-on-delta + degradazione control logic | ❌ |
 | Bottone + LED | override/donatore + LED sorgente (Fase 2) | ❌ |
 | Encoding motivato | JSON↔CBOR legato alla congestione (§4.3) | ❌ |
-| Web UI Grafana | dashboard con/senza adattamento (§8) | ❌ |
+| Web UI Grafana | dashboard con/senza adattamento (§8) — pannello net-load base ✅ (1.7) | ❌ |
 | Notebook Colab + dataset | `ml/train.ipynb` con licenza+link Ausgrid, esporta `model.h` | ❌ |
 | Documento ≤10 pagine | `docs/report.md` → PDF | ❌ |
 | Codice .zip | repo §2 impacchettato | ❌ |
