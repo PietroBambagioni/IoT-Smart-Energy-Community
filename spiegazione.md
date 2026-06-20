@@ -1,0 +1,313 @@
+# Spiegazione del progetto — Comunità Energetica Peer-to-Peer (IoT 2026)
+
+> Documento-companion per **capire e difendere** il progetto: spiega *cosa* costruiamo, *perché*,
+> la *teoria* dietro ogni pezzo e *a che punto siamo*. **Non è normativo**: le fonti di verità
+> restano, in ordine, `IoT Project 2026.pdf` (bando) → `Implementation_Plan_ComunitaP2P.md` →
+> `file_prof/` (lab dei prof) → `CLAUDE.md`. Qui si spiega; lì si decide.
+>
+> Aggiornato al **2026-06-19**. Stato: Fasi 1.1–1.6 ✅; resta 1.7 per chiudere **M1**; poi Fasi 2–5.
+
+---
+
+## Indice
+1. Il problema e il dominio
+2. L'idea in una frase + architettura a 3 piani
+3. Teoria — i mattoni (Contiki/Cooja, rete, MQTT, CoAP, encoding, ML, cloud)
+4. Il dataset Ausgrid
+5. I contratti condivisi (§4)
+6. Cosa abbiamo **fatto** (Fasi 1.1–1.6)
+7. Cosa stiamo facendo **adesso** (1.7 + avvio Fase 2)
+8. Cosa **faremo** (Fasi 2–5)
+9. Le decisioni chiave (e il perché)
+10. Mappa requisiti del bando → dove sono soddisfatti
+11. Glossario rapido
+
+---
+
+## 1. Il problema e il dominio
+
+**Dominio (dal bando):** *Distributed Energy Systems* — sistemi IoT per monitorare e coordinare più
+entità che **consumano e/o producono** energia, con controllo del carico, prioritizzazione e gestione
+delle risorse.
+
+**Caso d'uso scelto:** una **comunità energetica peer-to-peer (P2P)**. Alcune case ("nodi") hanno
+pannelli **fotovoltaici (PV)**: a volte **producono più di quanto consumano** (→ *surplus*), a volte
+**meno** (→ *deficit*). Invece di scambiare tutto con la rete elettrica nazionale, i vicini si
+**scambiano energia tra loro**: chi ha surplus lo offre, chi è in deficit lo chiede. Una "cloud"
+coordina gli abbinamenti e tutto viene misurato.
+
+**Concetti chiave (teoria del dominio):**
+- **Prosumer** = *producer + consumer*: un'utenza che sia consuma sia produce energia.
+- **net-load** (carico netto) = `consumo − generazione`. Se **>0** sei in deficit (assorbi), se **<0**
+  sei in surplus (cedi). È la grandezza centrale del progetto.
+- **Self-consumption (autoconsumo) di comunità** = quanta energia prodotta viene usata *dentro* la
+  comunità invece di essere riversata in rete. Massimizzarla è l'obiettivo "buono".
+- **Import dalla rete** = il deficit che la comunità non riesce a coprire da sola.
+
+**Perché IoT:** ogni casa è un piccolo dispositivo embedded che **misura**, **decide** e **comunica**
+in tempo (quasi) reale. È un classico problema IoT: tanti nodi a risorse limitate, una rete a basso
+consumo, una cloud che aggrega e attua.
+
+---
+
+## 2. L'idea in una frase + architettura a 3 piani
+
+**In una frase:** 3–4 nodi *prosumer* simulati in Cooja prevedono **a bordo** (ML) il proprio
+surplus/deficit, **pubblicano telemetria via MQTT**, **negoziano energia coi vicini via CoAP**; una
+**Cloud App Java** salva tutto in **MySQL**, fa il **matching** surplus↔deficit (control loop),
+espone una **CLI** e alimenta **Grafana**. Due scenari di stress con due meccanismi adattivi chiudono
+il quadro.
+
+**I tre piani** (comunicano attraverso il `tun` del border router, prefisso IPv6 `fd00::/64`):
+
+```
+  PIANO 1 — NODI (Cooja/Contiki-NG, C)            PIANO 2 — CLOUD (Java)        PIANO 3 — DATI/UI
+  ┌─────────────────────────────┐                 ┌──────────────────────┐      ┌──────────────┐
+  │ [Prosumer 1] ... [Prosumer N]│  MQTT (telem.)  │ MqttIngest (Paho)    │ JDBC │   MySQL      │
+  │  - dati PV/cons embeddati    │ ───────────────►│ ControlLogic         │─────►│ 4 tabelle    │
+  │  - ML a bordo (surplus/def.) │                 │ RegistryResource     │      └──────┬───────┘
+  │  - MQTT client               │  CoAP (negoz.)  │ CommandClient (CoAP) │             ▼
+  │  - CoAP server + client      │ ◄──────────────►│ Cli (picocli)        │      ┌──────────────┐
+  │  - bottone + LED             │                 │ Codec JSON/CBOR      │      │   Grafana    │
+  │        [Border Router] ──────┼── tunslip6 ─────┤ Mosquitto (broker)   │      └──────────────┘
+  └─────────────────────────────┘  (fd00::/64)     └──────────────────────┘
+```
+
+---
+
+## 3. Teoria — i mattoni
+
+### 3.1 Contiki-NG e Cooja
+- **Contiki-NG** è un **sistema operativo per IoT** a bassissime risorse (kB di RAM). Il modello di
+  concorrenza sono i **protothread**: ogni applicazione è un `PROCESS` cooperativo che "cede" la CPU
+  con macro tipo `PROCESS_WAIT_EVENT_UNTIL(...)`. Niente thread pesanti: si lavora a **eventi**.
+- I **timer** (`etimer`) generano un evento (`PROCESS_EVENT_TIMER`) alla scadenza: è così che un nodo
+  fa cose "ogni T secondi" senza bloccare.
+- **Cooja** è il **simulatore** di reti Contiki-NG: emula i nodi e la radio, così possiamo provare
+  l'intero sistema **senza hardware**. Noi usiamo i **mote `cooja`** (nativi): il firmware è compilato
+  come libreria che gira sull'host → **niente limiti di ROM/RAM** (a differenza dei mote Sky/Z1).
+
+### 3.2 Lo stack di rete (come i nodi "parlano")
+Dal basso verso l'alto:
+- **IEEE 802.15.4**: radio a basso consumo (il "Wi-Fi dei sensori"), pacchetti piccoli.
+- **6LoWPAN**: comprime l'**IPv6** per farlo stare su 802.15.4 → ogni nodo ha un indirizzo IPv6.
+- **RPL**: protocollo di **routing** per reti lossy a basso consumo; costruisce un albero verso il
+  border router (la "radice").
+- **Border Router (BR)**: il nodo-gateway che collega la rete dei sensori al mondo esterno. Ha due
+  "facce": dentro la WSN (radio) e fuori (verso l'host).
+- **tunslip6**: programma sull'host che, via linea seriale (SLIP), crea un'interfaccia virtuale
+  **`tun0` = `fd00::1`** e fa da ponte IP tra host e WSN. Da qui in poi, dall'host, i nodi sono
+  raggiungibili come normali indirizzi IPv6 (es. il BR è `fd00::201:1:1:1`).
+  *(Riferimento lab: Righetti — Lab 6 "IPv6 Border Router".)*
+
+### 3.3 MQTT (telemetria, molti-a-uno)
+- Modello **publish/subscribe**: i messaggi non vanno da nodo a cloud direttamente, ma passano da un
+  **broker** (noi: **Mosquitto**). Chi pubblica scrive su un **topic** (un canale gerarchico, es.
+  `community/1/telemetry`); chi è interessato si **iscrive** a quel topic (anche con wildcard `+`/`#`).
+- **QoS** 0/1/2 = garanzie di consegna (0 = "al più una volta", il più leggero: noi lo usiamo per la
+  telemetria). **Retain** = il broker tiene l'ultimo messaggio per i nuovi iscritti.
+- **Perché MQTT qui:** flusso **continuo e molti-a-uno** (tanti nodi → una cloud). È efficiente per la
+  telemetria periodica. *(Lab: Vallati — LAB 01/05.)*
+
+### 3.4 CoAP (negoziazione punto-punto + comandi)
+- **CoAP** = *Constrained Application Protocol*: una specie di **HTTP/REST per dispositivi piccoli**,
+  ma su **UDP**. Risorse con URI (`/surplus`, `/soc`, `/allocate`, `/source`) e metodi **GET/POST/PUT/
+  DELETE**.
+- **CON vs NON**: i messaggi **CON**(firmable) richiedono un **ACK** (affidabili, con ritrasmissione);
+  i **NON** no. Noi usiamo **CON** per le operazioni critiche (`/allocate`, `/source`).
+- **Observe**: estensione "publish/subscribe" di CoAP — un client può "osservare" una risorsa e
+  ricevere **notifiche push** quando cambia, invece di interrogarla in continuazione (polling).
+- **Content-Format**: indica l'encoding del payload (es. `50` = JSON, `60` = CBOR).
+- **Perché CoAP qui:** scambi **punto-punto** (un nodo chiede a un vicino) e **comandi** verso gli
+  attuatori; request/response RESTful è il modello giusto. *(Lab: Vallati — LAB 03/04; Righetti — Lab 7
+  "CoAP Server".)*
+
+### 3.5 MQTT *e* CoAP — perché entrambi
+Il bando li **richiede entrambi**, con scelta motivata. Noi li usiamo per ciò in cui ognuno è forte:
+**MQTT** per il flusso telemetrico molti-a-uno; **CoAP** per la negoziazione fra pari e l'attuazione
+puntuale (CON + Observe). Inoltre CoAP deve essere **sia server sia client** sul nodo.
+
+### 3.6 Encoding: JSON vs CBOR
+- **JSON**: testo leggibile (`{"net":1.553,...}`) — comodo per debug. È il **default**.
+- **CBOR**: la versione **binaria** e compatta di JSON (~40–60% di byte in meno). Stesse chiavi.
+- **Scelta motivata (requisito del bando):** JSON di default, **CBOR come leva adattiva** sotto
+  congestione (meno byte = meno traffico). Teniamo chiavi corte/stabili (`net`,`gen`,...) così passare
+  a CBOR non richiede di riscrivere il parser.
+
+### 3.7 Machine Learning a bordo (edge ML)
+- Idea: la **decisione** (sarò in surplus/neutro/deficit nel prossimo intervallo?) è presa **sul
+  nodo**, senza chiedere a un server (requisito del bando: ML che decide autonomamente sul device).
+- **Formulazione:** classificazione a **3 classi** (surplus/neutro/deficit) sul `net_load` del prossimo
+  slot, con soglia ε. Feature: lag temporali (valore di ieri stesso orario, media recente), ora, giorno.
+- **Pipeline:** si addestra **in Colab** (scikit-learn) un **albero decisionale poco profondo**; poi si
+  **porta a bordo** convertendolo in una **cascata di `if/else` in C** (`model.h`). Niente librerie ML
+  sul mote: solo confronti. *(Lab: Vallati — LAB 02 "ML".)*
+- **Split temporale, mai casuale**: si addestra sul passato e si testa sul futuro (altrimenti "bari").
+
+### 3.8 Cloud, MySQL, control loop, Grafana
+- **Cloud App in Java** (Maven, package `com.comunita`): stack **Eclipse Paho** (MQTT) + **Eclipse
+  Californium** (CoAP server+client) + **Jackson** (JSON/CBOR) + **MySQL Connector/J + HikariCP** (DB)
+  + **picocli** (CLI).
+- **MySQL** (richiesto dal bando): 4 tabelle (`devices`, `measurements`, `actuators`, `metrics`).
+- **Control logic closed-loop**: la cloud legge i dati (sensori) → calcola il matching surplus↔deficit
+  → **attua** sugli attuatori (comandi `/allocate`, `/source`). "Closed-loop" = l'output (attuazione)
+  dipende dall'input misurato, in un anello continuo.
+- **Grafana**: dashboard web sui dati in MySQL (pannelli con/senza adattamento per gli stress test).
+
+---
+
+## 4. Il dataset Ausgrid
+
+**Ausgrid "Solar home electricity data"**: misure reali (semiorarie) di ~300 utenze australiane con PV,
+su 3 anni. Tre categorie: **GC** (general consumption), **CL** (controlled load), **GG** (gross
+generation = produzione PV). `net_load = GC + CL − GG`. Licenza **CC BY 3.0 AU** (da citare).
+
+Noi selezioniamo **4 utenze** (Customer **1, 3, 299, 300**, le più complete) come i 4 nodi. La pipeline
+`data/prepare.py` pulisce i CSV e produce **due** artefatti: `nodes.parquet` (per il training ML) e
+`node_data.h` (gli array C **embeddati** nel firmware). Trappole gestite: header preceduto da un banner,
+colonne per nome, timestamp da `data`+posizione dell'intervallo (no "bug della mezzanotte"), e il fix
+memoria (filtrare i 4 nodi **prima** del `melt`, altrimenti ~39M righe → OOM).
+
+---
+
+## 5. I contratti condivisi (§4 del piano)
+
+Sono "congelati" così le due persone (A/B) lavorano in parallelo contro la stessa interfaccia.
+
+**Topic MQTT:**
+- `community/registry` (nodo→cloud, al boot): registrazione.
+- `community/<id>/telemetry` (nodo→cloud, periodica): `{node,ts,gen,cons,net,soc,cls,seq}`; `seq` =
+  contatore monotòno per nodo → base del **PDR** (packet delivery ratio).
+- `community/price` (cloud→nodi): innesco del burst nello scenario di congestione.
+- `community/<id>/status` (cloud→nodo, opzionale).
+
+**Risorse CoAP del nodo (server):** `/surplus` (GET, Observable), `/soc` (GET), `/allocate` (POST,
+CON), `/source` (PUT, CON → LED). **Cloud (server):** `/registry` (POST). Il nodo è anche **client**:
+in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
+
+**Tabelle MySQL:** `devices` (directory), `measurements` (telemetria), `actuators` (stato sorgente/LED),
+`metrics` (latenza, PDR, msg/s, self-consumption, import — con colonne `scenario` e `adaptive`).
+
+---
+
+## 6. Cosa abbiamo **fatto** (Fasi 1.1–1.6)
+
+> Traguardo della Fase 1 = **M1**: due nodi pubblicano telemetria reale via MQTT, la cloud la salva,
+> Grafana la mostra. Manca solo la 1.7 (Grafana).
+
+- **1.1–1.2 — Dati pronti.** `prepare.py` produce `nodes.parquet` (210.432 righe) e `node_data.h`
+  (4 nodi × 672 slot = 2 settimane). *Teoria:* preparazione dati + "embedding" della serie nel firmware
+  per una simulazione autocontenuta. *Fix:* selezione nodi prima del melt → niente OOM.
+- **1.3 — Nodo minimo.** `prosumer.c`: legge `node_data.h`, su `etimer` avanza di slot, calcola `net`
+  e lo stampa con `printf`. *Teoria:* struttura `PROCESS`/`etimer` di Contiki (stile Lab 3 Righetti).
+- **1.4 — MQTT sul nodo** ✅ validato in Cooja. Il nodo diventa **client MQTT**: macchina a stati
+  INIT→NET_OK→CONNECTING→CONNECTED, `have_connectivity()`, `mqtt_register/connect/publish`. Pubblica
+  `community/<id>/telemetry` in JSON. *Teoria:* pub/sub MQTT (Lab 01 Vallati); `seq` per il PDR; niente
+  `printf` di float (aritmetica intera). *Gotcha:* Mosquitto con listener esplicito; da host si usa
+  `::1`, non `fd00::1`.
+- **1.5 — 2 nodi + border router** ✅ validato. Simulazione Cooja salvata in
+  `firmware/prosumer/community-2nodes.csc`: 2 prosumer (id 1,2) + BR (id 3) + Serial Socket SERVER
+  (porta 60001) + `tunslip6`. *Teoria:* border router/tunslip6 (Lab 6 Righetti). Risultato:
+  `community/1` e `community/2` arrivano in parallelo con `seq` indipendenti.
+- **1.6 — Ingest cloud → MySQL** ✅ validato (+ task 0.4: DB pronto). Cloud App Java: `MqttIngest`
+  (Paho) si iscrive a `community/+/telemetry`, deserializza con Jackson (`Telemetry.java`) e fa
+  `INSERT` in `measurements` via JDBC+HikariCP (`Db.java`); `Config.java` legge `config.yaml`.
+  *Decisioni:* `ts = NOW()` del DB; `net_load = net`. *Nota teoria/lab:* il **concetto** MQTT-subscribe
+  viene dai lab; lo **storage** del lab era InfluxDB+Grafana → noi usiamo **MySQL** (bando) e **Java**
+  (scelta del gruppo): divergenza voluta e difendibile.
+
+---
+
+## 7. Cosa stiamo facendo **adesso**
+
+- **1.7 — Pannello Grafana "net-load per nodo"** (chiude **M1**). Richiede lo step **0.5**: installare
+  Grafana e collegarlo a **MySQL** come datasource, poi un pannello *time series* che interroga
+  `measurements`. È la verifica visiva che l'intera catena nodo→broker→cloud→DB funzioni.
+- In parallelo si può **avviare la Fase 2 (CoAP)**, che non dipende da Grafana.
+
+---
+
+## 8. Cosa **faremo** (Fasi 2–5)
+
+### Fase 2 — CoAP server/client + registrazione dinamica → **M2**
+Aggiunge il **CoAP** e la **registrazione**. Il nodo espone `/surplus` e `/soc` (GET), `/allocate`
+(POST,CON) e `/source` (PUT,CON→LED); diventa anche **client** (in deficit interroga il `/surplus` di
+un vicino e fa `POST /allocate`). Ogni nodo si **registra al boot su entrambi i protocolli**
+(`community/registry` MQTT + `POST /registry` CoAP); la cloud (server Californium `/registry` + ingest
+MQTT) popola la tabella `devices`. `/surplus` diventa **Observable** (push). *Requisiti chiusi:*
+CoAP server+client, registrazione dinamica su entrambi i protocolli, primo uso del **LED**.
+
+### Fase 3 — Control logic closed-loop + CLI + ML a bordo → **M3**
+La cloud (`ControlLogic`) partiziona donatori/richiedenti e calcola gli abbinamenti (`min(surplus,
+deficit)`), con **politiche di priorità** (fairness, reciprocità, SoC); invia i comandi agli attuatori
+(`/allocate`, `/source` → LED). La **CLI** (picocli) permette all'utente di cambiare policy, ruoli,
+forzare islanding, prezzo (requisito "input utente"). Il modello **ML** addestrato in Colab viene
+**portato a bordo** (`model.h`): la **classe** in telemetria diventa l'output del modello (decisione sul
+nodo). Si chiude il loop end-to-end: previsione → telemetria → matching → attuazione → DB → Grafana.
+Qui entra anche il **bottone** (override).
+
+### Fase 4 — Stress test + meccanismi adattivi + Grafana → **M4**
+Due scenari **obbligatori**: **congestione** (alzare il rate/burst sincronizzato al `community/price`) e
+**guasto/intermittenza** (spegnere un nodo, perdita radio). Si misurano **latenza** (RTT del CoAP CON
+lato cloud, orologio unico), **PDR** (dai `seq`), **msg/s**, self-consumption, import. Due **meccanismi
+adattivi**: (1) rate dinamico / send-on-delta + **CBOR** sotto congestione; (2) degradazione della
+control logic + CON sui critici sotto guasto. Ogni meccanismo si valuta **con vs senza** adattamento
+(due curve sovrapposte in Grafana).
+
+### Fase 5 — Rifiniture, report, demo, consegna → **M5**
+Report **≤10 pagine** (implementazione + caso d'uso + scelte motivate), `README` riproducibile, demo
+da 15 min provata a cronometro, **zip** (codice + notebook Colab + dashboard). Consegna **≥4 giorni
+prima** dell'esame.
+
+---
+
+## 9. Le decisioni chiave (e il perché)
+
+- **Mote `cooja` (nativo), non Sky/Z1:** MQTT client + CoAP server + CoAP client insieme non entrano
+  nella ROM/RAM di Sky (48 KB). Il mote `cooja` gira come libreria sull'host → niente limiti.
+- **Storage MySQL** (il bando lo impone; il lab usava InfluxDB — Grafana va con entrambi).
+- **Cloud in Java** (Paho+Californium): scelta del gruppo; il lab mostrava Paho anche in Python.
+- **Nodi con `printf` + `etimer`** (non le macro `LOG_*`): stile dei lab Righetti.
+- **Dati embeddati nel firmware** (array C per nodo): simulazione autocontenuta e riproducibile.
+- **ML → albero poco profondo → `if/else` in C**: la decisione è a bordo, senza librerie pesanti.
+- **JSON di default, CBOR come leva adattiva** sotto congestione (encoding motivato dal caso d'uso).
+- **Latenza = RTT del CoAP CON lato cloud** (`System.nanoTime()` attorno alla richiesta Californium):
+  un solo orologio, niente confronto ambiguo tra clock del mote e dell'host.
+
+---
+
+## 10. Mappa requisiti del bando → dove sono soddisfatti
+
+| Requisito (bando) | Dove |
+|---|---|
+| MQTT **e** CoAP, scelta motivata | MQTT (Fase 1.4), CoAP (Fase 2); §3.5 |
+| CoAP **server e client** | `/surplus,/soc,/allocate,/source` + interrogazione vicini (Fase 2.1–2.3) |
+| Registrazione dinamica (MQTT **+** CoAP) | `community/registry` + `POST /registry` → `devices` (2.4–2.6) |
+| ML a bordo che decide | `model.h` sul nodo, `cls` in telemetria (3.6) |
+| Closed-loop control + input utente (CLI) | `ControlLogic` + `Cli` (Fase 3) |
+| 2 scenari di stress + 2 adattivi | congestione + guasto; rate/CBOR + degradazione (Fase 4) |
+| Bottone **e** LED | LED (Fase 2.2), bottone/override (Fase 3) |
+| Encoding motivato | JSON↔CBOR legato alla congestione (§3.6) |
+| Web UI Grafana | pannelli con/senza adattamento (1.7 + Fase 4) |
+| Notebook Colab + dataset | `ml/train.ipynb` con licenza+link Ausgrid |
+| Documento ≤10 pagine + zip, ≥4 gg prima | Fase 5 |
+
+---
+
+## 11. Glossario rapido
+
+- **Prosumer:** utenza che produce e consuma energia.
+- **net-load:** consumo − generazione; >0 deficit, <0 surplus.
+- **WSN:** Wireless Sensor Network (la rete dei nodi).
+- **Border Router (BR):** gateway tra la WSN e l'host.
+- **tunslip6 / `tun0`:** ponte IP host↔WSN (`fd00::1`).
+- **RPL / 6LoWPAN:** routing e IPv6 compresso per reti a basso consumo.
+- **Broker (Mosquitto):** smista i messaggi MQTT tra publisher e subscriber.
+- **Topic / QoS / retain:** canale, garanzia di consegna, ultimo messaggio conservato (MQTT).
+- **CoAP CON/NON:** messaggio con/senza conferma; **Observe:** notifiche push su una risorsa.
+- **JSON/CBOR:** encoding testuale / binario compatto.
+- **PDR:** Packet Delivery Ratio (pacchetti consegnati / attesi), dai `seq`.
+- **Self-consumption:** energia prodotta usata dentro la comunità.
+- **Edge ML:** modello che decide sul dispositivo, non in cloud.
+- **Closed-loop:** l'attuazione dipende dalla misura, in anello continuo.
+- **M1…M5:** le milestone delle Fasi 1…5.
