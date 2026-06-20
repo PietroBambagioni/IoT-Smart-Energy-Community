@@ -19,7 +19,8 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 - ✅ **Fase 1.5** — simulazione Cooja a **2 nodi prosumer + border router**, **validata end-to-end**: `.csc` salvato (`firmware/prosumer/community-2nodes.csc`) → `mosquitto_sub` riceve in parallelo `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti.
 - ✅ **Fase 1.6** — `MqttIngest` (Paho) **validato end-to-end**: Cloud App Java (`cloud/`) si sottoscrive a `community/+/telemetry`, deserializza il JSON (Jackson) e inserisce in `measurements` via JDBC + HikariCP. Run con Mosquitto + MySQL: 4 telemetrie (2 nodi) → 4 righe in `measurements`; payload malformato scartato senza crash. (Task 0.4 ✅: DB `comunita` + 4 tabelle.)
 - ✅ **Fase 1.7** — pannello Grafana **"Net-load per nodo"** validato sul flusso reale mote→MQTT→cloud→MySQL→Grafana (due curve, una per nodo) → **milestone M1 raggiunta**. `grafana/docker-compose.yml` avvia Grafana; datasource MySQL + pannello creati nella UI (export `grafana/dashboard.json` da committare). Guida: [`docs/guida_test_1.7_grafana.md`](docs/guida_test_1.7_grafana.md). **Gotcha fuso**: `ts` salvato in **UTC** + datasource *Session timezone = UTC* (altrimenti "no data").
-- ❌ Fasi 2–5 e ML (§5): CoAP + registrazione, control logic + CLI + ML a bordo, stress + adattivi, report/demo.
+- ✅ **Fase 2.1–2.2** — **server CoAP sul nodo**: risorse `/surplus`,`/soc` (GET), `/allocate` (POST,CON), `/source` (PUT,CON → LED) in `firmware/prosumer/resources/`. Firmware **compila** (`make TARGET=cooja` linka `prosumer.cooja`); test runtime `coap` GET/POST/PUT + LED da spuntare in Cooja.
+- ❌ Fasi 2.3–5 e ML (§5): client CoAP + registrazione dinamica (MQTT+CoAP) + Observe, control logic + CLI + ML a bordo, stress + adattivi, report/demo.
 
 ## Codice dei prof (`file_prof/`)
 
@@ -94,6 +95,16 @@ Per la **simulazione a 2 nodi** (Fase 1.5) apri in Cooja la scena salvata
 `firmware/prosumer/community-2nodes.csc` (2 prosumer id 1,2 + border router id 3; Serial Socket
 SERVER porta 60001 già configurato): `mosquitto_sub` riceve in parallelo `community/1` e `community/2`.
 Guida completa e troubleshooting: [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
+
+Dalla **Fase 2** il nodo è anche **server CoAP** (risorse in `firmware/prosumer/resources/`):
+`/surplus`,`/soc` (GET), `/allocate` (POST,CON), `/source` (PUT,CON → LED grid/community/battery).
+Provale da host con il client `coap`, es.:
+
+```bash
+coap get  coap://[<ip-nodo>]/surplus
+coap put  coap://[<ip-nodo>]/source -e "source=community"   # → LED verde
+coap post coap://[<ip-nodo>]/allocate -e "from=3&to=1&amount=0.2"
+```
 
 ### 5. Grafana ✅ (Fase 1.7 — milestone M1)
 

@@ -115,6 +115,10 @@ mosquitto -v -c /tmp/mosq-iot.conf
 Mette Mosquitto in ascolto su **tutte** le interfacce IPv6 (`::`), quindi anche su `fd00::1`,
 che è dove il nodo si connette.
 
+Se mosquitto è rimasto acceso da un altra sessione, può essere fermato con:
+```bash
+pkill -x mosquitto
+```
 > ⚠️ **Non** usare `mosquitto -v -p 1883` (config di default): parte in *local-only mode*
 > (ascolta solo `127.0.0.1` e `::1`) e il mote, arrivando dal `tun`, **non** lo raggiunge →
 > loop `MQTT: disconnesso dal broker → riprovo`. In Mosquitto 2.x un listener esplicito

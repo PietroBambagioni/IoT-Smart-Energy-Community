@@ -5,7 +5,9 @@
 > restano, in ordine, `IoT Project 2026.pdf` (bando) → `Implementation_Plan_ComunitaP2P.md` →
 > `file_prof/` (lab dei prof) → `CLAUDE.md`. Qui si spiega; lì si decide.
 >
-> Aggiornato al **2026-06-19**. Stato: Fasi 1.1–1.6 ✅; resta 1.7 per chiudere **M1**; poi Fasi 2–5.
+> Aggiornato al **2026-06-20**. Stato: **Fase 1 completa ✅ (M1 raggiunta)** — telemetria reale
+> nodo→MQTT→cloud→MySQL→Grafana; **Fase 2 avviata** — server CoAP sul nodo (2.1/2.2 ✅, build OK),
+> restano 2.3–2.7; poi Fasi 3–5.
 
 ---
 
@@ -190,10 +192,10 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 
 ---
 
-## 6. Cosa abbiamo **fatto** (Fasi 1.1–1.6)
+## 6. Cosa abbiamo **fatto** (Fase 1 completa + 2.1–2.2)
 
-> Traguardo della Fase 1 = **M1**: due nodi pubblicano telemetria reale via MQTT, la cloud la salva,
-> Grafana la mostra. Manca solo la 1.7 (Grafana).
+> Traguardo della Fase 1 = **M1 ✅ raggiunta**: due nodi pubblicano telemetria reale via MQTT, la
+> cloud la salva in MySQL, Grafana la mostra. Poi è partita la **Fase 2** (server CoAP sul nodo).
 
 - **1.1–1.2 — Dati pronti.** `prepare.py` produce `nodes.parquet` (210.432 righe) e `node_data.h`
   (4 nodi × 672 slot = 2 settimane). *Teoria:* preparazione dati + "embedding" della serie nel firmware
@@ -212,18 +214,34 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 - **1.6 — Ingest cloud → MySQL** ✅ validato (+ task 0.4: DB pronto). Cloud App Java: `MqttIngest`
   (Paho) si iscrive a `community/+/telemetry`, deserializza con Jackson (`Telemetry.java`) e fa
   `INSERT` in `measurements` via JDBC+HikariCP (`Db.java`); `Config.java` legge `config.yaml`.
-  *Decisioni:* `ts = NOW()` del DB; `net_load = net`. *Nota teoria/lab:* il **concetto** MQTT-subscribe
+  *Decisioni:* `ts = UTC_TIMESTAMP()` del DB (UTC, così Grafana — che filtra in UTC — allinea i punti);
+  `net_load = net`. *Nota teoria/lab:* il **concetto** MQTT-subscribe
   viene dai lab; lo **storage** del lab era InfluxDB+Grafana → noi usiamo **MySQL** (bando) e **Java**
   (scelta del gruppo): divergenza voluta e difendibile.
+- **1.7 — Pannello Grafana "net-load per nodo"** ✅ → **M1 raggiunta**. Datasource MySQL + pannello
+  *time series* (una serie per nodo). *Gotcha:* `ts` salvato in **UTC** + datasource **Session
+  timezone = UTC** (altrimenti i punti finiscono ~2 h fuori dalla finestra → "no data"); Format =
+  *Time series*, *Connect null values = Always* (i due nodi pubblicano a secondi sfalsati → senza,
+  le linee si spezzano). La Cloud App deve **girare** (Grafana legge da MySQL, non da MQTT).
+- **2.1–2.2 — Server CoAP sul nodo** ✅ (build OK; test runtime in Cooja da fare). Il nodo espone
+  4 risorse (`firmware/prosumer/resources/`): `/surplus` e `/soc` in **GET**, `/allocate` in
+  **POST (CON)**, `/source` in **PUT (CON)** che accende il **LED** (grid=rosso, community=verde,
+  battery=giallo → **primo uso del LED**). *Teoria:* CoAP server in stile **Lab 7 (Righetti)** —
+  `RESOURCE(...)` + handler con `coap_set_payload`; l'affidabilità CON è gestita dal core CoAP.
+  `prosumer-app.h` separa lo **stato del nodo** (in `prosumer.c`) dalle **risorse**.
 
 ---
 
 ## 7. Cosa stiamo facendo **adesso**
 
-- **1.7 — Pannello Grafana "net-load per nodo"** (chiude **M1**). Richiede lo step **0.5**: installare
-  Grafana e collegarlo a **MySQL** come datasource, poi un pannello *time series* che interroga
-  `measurements`. È la verifica visiva che l'intera catena nodo→broker→cloud→DB funzioni.
-- In parallelo si può **avviare la Fase 2 (CoAP)**, che non dipende da Grafana.
+**Fase 2 — completare il CoAP e la registrazione** (M1 è chiusa; il server CoAP 2.1/2.2 è fatto). Restano:
+- **2.3 — Client CoAP**: quando un nodo si prevede in deficit fa da **client** verso un vicino
+  (`GET /surplus`, poi `POST /allocate`). È la metà "client" del requisito *CoAP server **e** client*.
+- **2.4–2.6 — Registrazione dinamica su entrambi i protocolli**: al boot il nodo si annuncia sia su
+  `community/registry` (MQTT) sia con `POST /registry` (CoAP) → la cloud popola la tabella `devices`.
+- **2.7 — Observe** su `/surplus`: il vicino riceve notifiche **push** quando il surplus cambia.
+
+Residuo minore di M1: committare l'export `grafana/dashboard.json`.
 
 ---
 
@@ -231,7 +249,7 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 
 ### Fase 2 — CoAP server/client + registrazione dinamica → **M2**
 Aggiunge il **CoAP** e la **registrazione**. Il nodo espone `/surplus` e `/soc` (GET), `/allocate`
-(POST,CON) e `/source` (PUT,CON→LED); diventa anche **client** (in deficit interroga il `/surplus` di
+(POST,CON) e `/source` (PUT,CON→LED) — **già fatto: 2.1/2.2 ✅, build OK**; diventa anche **client** (in deficit interroga il `/surplus` di
 un vicino e fa `POST /allocate`). Ogni nodo si **registra al boot su entrambi i protocolli**
 (`community/registry` MQTT + `POST /registry` CoAP); la cloud (server Californium `/registry` + ingest
 MQTT) popola la tabella `devices`. `/surplus` diventa **Observable** (push). *Requisiti chiusi:*
@@ -281,14 +299,14 @@ prima** dell'esame.
 | Requisito (bando) | Dove |
 |---|---|
 | MQTT **e** CoAP, scelta motivata | MQTT (Fase 1.4), CoAP (Fase 2); §3.5 |
-| CoAP **server e client** | `/surplus,/soc,/allocate,/source` + interrogazione vicini (Fase 2.1–2.3) |
+| CoAP **server e client** | server `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + interrogazione vicini (client, 2.3) |
 | Registrazione dinamica (MQTT **+** CoAP) | `community/registry` + `POST /registry` → `devices` (2.4–2.6) |
 | ML a bordo che decide | `model.h` sul nodo, `cls` in telemetria (3.6) |
 | Closed-loop control + input utente (CLI) | `ControlLogic` + `Cli` (Fase 3) |
 | 2 scenari di stress + 2 adattivi | congestione + guasto; rate/CBOR + degradazione (Fase 4) |
-| Bottone **e** LED | LED (Fase 2.2), bottone/override (Fase 3) |
+| Bottone **e** LED | LED ✅ (Fase 2.2, `/source`→`leds_set`), bottone/override (Fase 3) |
 | Encoding motivato | JSON↔CBOR legato alla congestione (§3.6) |
-| Web UI Grafana | pannelli con/senza adattamento (1.7 + Fase 4) |
+| Web UI Grafana | pannello net-load ✅ (1.7), pannelli con/senza adattamento (Fase 4) |
 | Notebook Colab + dataset | `ml/train.ipynb` con licenza+link Ausgrid |
 | Documento ≤10 pagine + zip, ≥4 gg prima | Fase 5 |
 

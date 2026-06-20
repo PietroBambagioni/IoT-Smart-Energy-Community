@@ -30,6 +30,7 @@
 #include "sys/node-id.h"
 #include "mqtt.h"
 #include "coap-engine.h"
+#include "coap-blocking-api.h"
 #include "dev/leds.h"
 #include <stdio.h>
 #include <string.h>
@@ -56,6 +57,13 @@
 
 /* SoC batteria: placeholder finché la batteria non è modellata (Fase 3). */
 #define SOC_PLACEHOLDER         0.50f
+
+/* Capacità PV dichiarata alla registrazione (§4.1). Placeholder: la potenza di
+ * picco per-nodo non è nei dati embeddati, si userà un valore reale in Fase 3. */
+#define CAP_KWP_STR             "1.68"
+
+/* Topic di registrazione (§4.1): pubblicato una volta al boot. */
+#define REGISTRY_TOPIC          "community/registry"
 
 /* Buffer (dimensioni come nel lab). */
 #define BUFFER_SIZE             64
@@ -87,13 +95,23 @@ static unsigned idx;        /* indice nei dati: 0..N_NODES-1 */
 static unsigned node_num;   /* id logico del nodo: 1..N (== idx+1) */
 static unsigned slot;       /* slot temporale corrente nei dati */
 static unsigned seq;        /* contatore monotòno per nodo → base del PDR */
+static int last_net_wh;     /* net dell'ultima telemetria (Wh) → innesco negoziazione */
+static bool registered;     /* registrazione MQTT già pubblicata (§4.1, 2.4) */
 
 /* Fase 2 (CoAP server): sorgente attiva + risorse definite in resources/. */
 static const char *active_source = "grid";
 extern coap_resource_t res_surplus, res_soc, res_allocate, res_source;
 
+/* Fase 2.3 (CoAP client): stato della negoziazione tra il main e il process
+ * di negoziazione (Contiki non preserva le locali tra context switch). */
+static int g_deficit_wh;        /* deficit da coprire (Wh), passato al negoziatore */
+static int g_peer_surplus_wh;   /* surplus del vicino interrogato (Wh) */
+static bool g_surplus_valid;    /* la GET /surplus ha avuto risposta */
+static bool negotiating;        /* negoziazione in corso → niente ri-entranza */
+
 PROCESS(prosumer_process, "Prosumer node (data + MQTT)");
-AUTOSTART_PROCESSES(&prosumer_process);
+PROCESS(negotiate_process, "Prosumer CoAP negotiation");
+AUTOSTART_PROCESSES(&prosumer_process, &negotiate_process);
 
 /*---------------------------------------------------------------------------*/
 /* Classe surplus/neutro/deficit a soglia (segno del net in Wh).             */
@@ -121,6 +139,31 @@ fmt_kwh(char *buf, size_t len, float kwh)
     milli = -milli;
   }
   snprintf(buf, len, "%s%d.%03d", sign, milli / 1000, milli % 1000);
+}
+/*---------------------------------------------------------------------------*/
+/* Inverso di fmt_kwh: converte "S.mmm" (kWh) in Wh interi (milli-kWh). Tollera
+ * payload non terminato da '\0' (usa len) e ferma ai 3 decimali. */
+static int
+parse_kwh_wh(const char *s, int len)
+{
+  int sign = 1, i = 0, intpart = 0, frac = 0, fdigits = 0;
+  if(i < len && s[i] == '-') {
+    sign = -1;
+    i++;
+  }
+  for(; i < len && s[i] >= '0' && s[i] <= '9'; i++) {
+    intpart = intpart * 10 + (s[i] - '0');
+  }
+  if(i < len && s[i] == '.') {
+    i++;
+    for(; i < len && fdigits < 3 && s[i] >= '0' && s[i] <= '9'; i++, fdigits++) {
+      frac = frac * 10 + (s[i] - '0');
+    }
+  }
+  while(fdigits++ < 3) {
+    frac *= 10;   /* normalizza a millesimi (es. "0.5" → 500 Wh) */
+  }
+  return sign * (intpart * 1000 + frac);
 }
 /*---------------------------------------------------------------------------*/
 /* API per le risorse CoAP (Fase 2): leggono/aggiornano lo stato del nodo. */
@@ -185,6 +228,7 @@ publish_telemetry(void)
   float cons = cons_data[idx][slot];
   float net = cons - gen;
   int net_wh = (int)(net * 1000.0f + (net >= 0.0f ? 0.5f : -0.5f));
+  last_net_wh = net_wh;   /* memorizza per l'innesco della negoziazione (2.3) */
 
   fmt_kwh(s_gen, sizeof(s_gen), gen);
   fmt_kwh(s_cons, sizeof(s_cons), cons);
@@ -213,6 +257,81 @@ publish_telemetry(void)
 
   printf("MQTT pub %s -> %s\n", pub_topic, app_buffer);
   seq++;      /* messaggio accodato: avanza il contatore di sequenza */
+}
+/*---------------------------------------------------------------------------*/
+/* Registrazione dinamica MQTT (§4.1, Fase 2.4): pubblicata una volta al boot. */
+static void
+publish_registry(void)
+{
+  int len = snprintf(app_buffer, APP_BUFFER_SIZE,
+                     "{\"node\":%u,\"type\":\"prosumer\",\"cap_kwp\":%s,"
+                     "\"res\":[\"/surplus\",\"/soc\",\"/allocate\",\"/source\"],"
+                     "\"proto\":[\"mqtt\",\"coap\"]}",
+                     node_num, CAP_KWP_STR);
+
+  if(len <= 0 || len >= APP_BUFFER_SIZE) {
+    printf("MQTT: registry troppo lungo, registrazione saltata\n");
+    return;
+  }
+
+  status = mqtt_publish(&conn, NULL, REGISTRY_TOPIC,
+                        (uint8_t *)app_buffer, len,
+                        MQTT_QOS_LEVEL_0, MQTT_RETAIN_OFF);
+
+  if(status == MQTT_STATUS_OUT_QUEUE_FULL) {
+    printf("MQTT: coda piena, registrazione rimandata\n");
+    return;
+  }
+  registered = true;
+  printf("MQTT pub %s -> %s\n", REGISTRY_TOPIC, app_buffer);
+}
+/*---------------------------------------------------------------------------*/
+/* Handler della risposta a GET /surplus (CoAP client, 2.3).                  */
+static void
+client_surplus_handler(coap_message_t *response)
+{
+  const uint8_t *chunk;
+  g_surplus_valid = false;
+  if(response == NULL) {
+    printf("CoAP client: GET /surplus -> timeout\n");
+    return;
+  }
+  int len = coap_get_payload(response, &chunk);
+  g_peer_surplus_wh = parse_kwh_wh((const char *)chunk, len);
+  g_surplus_valid = true;
+  printf("CoAP client: GET /surplus -> %.*s kWh\n", len, (char *)chunk);
+}
+/*---------------------------------------------------------------------------*/
+/* Handler della risposta a POST /allocate (CoAP client, 2.3).                */
+static void
+client_allocate_handler(coap_message_t *response)
+{
+  if(response == NULL) {
+    printf("CoAP client: POST /allocate -> timeout\n");
+    return;
+  }
+  printf("CoAP client: POST /allocate -> %u.%02u\n",
+         response->code >> 5, response->code & 0x1f);
+}
+/*---------------------------------------------------------------------------*/
+/* Costruisce l'endpoint CoAP del vicino pid: stesso prefisso /64 di questo
+ * nodo + IID del peer (convenzione Cooja: fd00::20p:p:p:p). false se la rete
+ * non ha ancora un indirizzo globale. */
+static bool
+build_peer_ep(coap_endpoint_t *ep, unsigned pid)
+{
+  uip_ds6_addr_t *me = uip_ds6_get_global(ADDR_PREFERRED);
+  if(me == NULL) {
+    return false;
+  }
+  uip_ipaddr_copy(&ep->ipaddr, &me->ipaddr);
+  ep->ipaddr.u16[4] = UIP_HTONS(0x0200 | pid);
+  ep->ipaddr.u16[5] = UIP_HTONS(pid);
+  ep->ipaddr.u16[6] = UIP_HTONS(pid);
+  ep->ipaddr.u16[7] = UIP_HTONS(pid);
+  ep->port = UIP_HTONS(COAP_DEFAULT_PORT);
+  ep->secure = false;
+  return true;
 }
 /*---------------------------------------------------------------------------*/
 /* Handler eventi MQTT (invocato dal core in modo asincrono).                 */
@@ -303,10 +422,20 @@ PROCESS_THREAD(prosumer_process, ev, data)
       }
 
       if(state == STATE_CONNECTED) {
+        /* Registrazione dinamica MQTT una sola volta, appena pronti (2.4). */
+        if(!registered && mqtt_ready(&conn)) {
+          publish_registry();
+        }
         /* Una telemetria per slot: pubblica e avanza il tempo simulato. */
         if(etimer_expired(&pub_timer)) {
           if(mqtt_ready(&conn)) {
             publish_telemetry();
+            /* 2.3: previsto in deficit → negozia energia con un vicino. */
+            if(last_net_wh > EPS_WH && !negotiating) {
+              g_deficit_wh = last_net_wh;
+              negotiating = true;
+              process_poll(&negotiate_process);
+            }
           } else {
             printf("MQTT: non pronto, telemetria rimandata (slot=%u)\n", slot);
           }
@@ -322,6 +451,69 @@ PROCESS_THREAD(prosumer_process, ev, data)
 
       etimer_reset(&periodic_timer);
     }
+  }
+
+  PROCESS_END();
+}
+/*---------------------------------------------------------------------------*/
+/* Fase 2.3 — CoAP client: quando il main lo sveglia (process_poll) perché il
+ * nodo è in deficit, interroga i vicini con GET /surplus (CON) e, al primo che
+ * offre energia, invia POST /allocate (CON) per chiedere min(deficit,surplus).
+ * Logica/buffer in variabili static: i protothread non preservano lo stack. */
+PROCESS_THREAD(negotiate_process, ev, data)
+{
+  static coap_endpoint_t peer_ep;
+  static coap_message_t request[1];
+  static char ep_str[CONFIG_IP_ADDR_STR_LEN];
+  static char body[48];
+  static char s_amount[12];
+  static unsigned pid;
+  static int amount_wh;
+  static int blen;
+
+  PROCESS_BEGIN();
+
+  while(1) {
+    PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_POLL);
+
+    printf("CoAP client: deficit %d Wh -> cerco surplus tra i vicini\n",
+           g_deficit_wh);
+
+    for(pid = 1; pid <= N_NODES; pid++) {
+      if(pid == node_num) {
+        continue;   /* salta sé stesso */
+      }
+      if(!build_peer_ep(&peer_ep, pid)) {
+        printf("CoAP client: indirizzo globale non pronto, annullo\n");
+        break;
+      }
+      coap_endpoint_snprint(ep_str, sizeof(ep_str), &peer_ep);
+
+      /* 1) Chiedo il surplus del vicino. */
+      coap_init_message(request, COAP_TYPE_CON, COAP_GET, 0);
+      coap_set_header_uri_path(request, "/surplus");
+      printf("CoAP client: GET %s/surplus\n", ep_str);
+      COAP_BLOCKING_REQUEST(&peer_ep, request, client_surplus_handler);
+
+      if(!g_surplus_valid || g_peer_surplus_wh <= 0) {
+        continue;   /* vicino assente o senza surplus: prova il prossimo */
+      }
+
+      /* 2) Richiedo min(deficit, surplus) al donatore. */
+      amount_wh = g_peer_surplus_wh < g_deficit_wh ? g_peer_surplus_wh
+                                                   : g_deficit_wh;
+      fmt_kwh(s_amount, sizeof(s_amount), amount_wh / 1000.0f);
+      blen = snprintf(body, sizeof(body), "from=%u&to=%u&amount=%s",
+                      pid, node_num, s_amount);
+      coap_init_message(request, COAP_TYPE_CON, COAP_POST, 0);
+      coap_set_header_uri_path(request, "/allocate");
+      coap_set_payload(request, (uint8_t *)body, blen);
+      printf("CoAP client: POST %s/allocate  %s\n", ep_str, body);
+      COAP_BLOCKING_REQUEST(&peer_ep, request, client_allocate_handler);
+      break;   /* allocazione richiesta: negoziazione conclusa */
+    }
+
+    negotiating = false;
   }
 
   PROCESS_END();

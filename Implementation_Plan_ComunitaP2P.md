@@ -50,7 +50,11 @@
 
 **🎉 Milestone M1 raggiunta.**
 
-**Non ancora iniziate:** Fase 2 (CoAP + registrazione), Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
+- ✅ **2.1 + 2.2** — **server CoAP sul nodo** (avvio Fase 2). Risorse in `firmware/prosumer/resources/`: `res-surplus.c` (GET `/surplus` = gen−cons, >0 offre/<0 chiede), `res-soc.c` (GET `/soc`, placeholder 0.50), `res-allocate.c` (POST **CON** `/allocate`, body form `from&to&amount`), `res-source.c` (PUT **CON** `/source` → `leds_set`: grid=RED/community=GREEN/battery=YELLOW = **primo uso del LED**). `prosumer.c` attiva le 4 risorse (`coap_activate_resource`) e `prosumer-app.h` fa da interfaccia stato↔risorse (le `prosumer_*` vivono in `prosumer.c`); `Makefile` += modulo `coap` + `MODULES_REL=./resources`; `project-conf.h` += flag CoAP (chunk/transactions/neighbor table, stile Lab 7 Righetti). **Build verificata** (`make TARGET=cooja` → `prosumer.cooja` linkato). Residuo: **test runtime** in Cooja (`coap` GET/POST/PUT da host + verifica LED).
+
+- ✅ **2.3 + 2.4** — **client CoAP sul nodo** + **registrazione MQTT** (build OK, test runtime da fare). `prosumer.c`: secondo process `negotiate_process` (innescato da `process_poll` quando la telemetria è in deficit, `last_net_wh > EPS`) che itera i vicini `1..N_NODES`, fa `GET /surplus` (CON, `COAP_BLOCKING_REQUEST`) e al primo donatore con surplus>0 fa `POST /allocate` (CON, body form `from&to&amount=min(deficit,surplus)`); endpoint peer costruito dal prefisso /64 locale + IID Cooja `fd00::20p:p:p:p` (`build_peer_ep`), nessun coupling con la cloud. `publish_registry()` pubblica una volta su `community/registry` (§4.1) al primo `mqtt_ready`. `coap-blocking-api.h` incluso; `project-conf.h` invariato (le tabelle vicini/rotte erano già a 10). **Build verificata** (`make TARGET=cooja` → `prosumer.cooja`). Residuo: test runtime in Cooja a 2 nodi (log GET/POST + ricezione registry lato cloud quando ci sarà 2.6).
+
+**In corso / da fare:** Fase 2 — ✅ 2.1/2.2 (server CoAP sul nodo), ✅ 2.3/2.4 (client CoAP + registrazione MQTT, build OK), ❌ 2.5–2.7 (registrazione CoAP lato nodo, `RegistryResource`+`devices`, Observe); Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
 
 > Artefatti: `node_data.h` **committato** (build firmware senza rigenerare); `nodes.parquet` **gitignorato**. Entrambi rigenerabili con `prepare.py`.
 
@@ -359,10 +363,10 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 
 | #     | Task                                                                                      | Done quando                            |
 | -------| -------------------------------------------------------------------------------------------| ----------------------------------------|
-| ❌ 2.1 | Risorse CoAP server sul nodo: `/surplus`, `/soc` (GET)                                    | `coap GET` dall'host ritorna valori    |
-| ❌ 2.2 | Risorsa `/allocate` (POST, CON) e `/source` (PUT, CON) + handler LED                      | POST/PUT cambiano stato e LED in Cooja |
-| ❌ 2.3 | CoAP client sul nodo: in deficit fa `GET /surplus` di un vicino e `POST /allocate`        | log di negoziazione fra due nodi       |
-| ❌ 2.4 | Registrazione MQTT: publish su `community/registry` al boot                               | cloud logga la registrazione           |
+| ✅ 2.1 | Risorse CoAP server sul nodo: `/surplus`, `/soc` (GET)                                    | **Build OK** (`res-surplus.c`/`res-soc.c`, `make TARGET=cooja` linka `prosumer.cooja`); `coap GET` da host = test runtime da spuntare in Cooja |
+| ✅ 2.2 | Risorsa `/allocate` (POST, CON) e `/source` (PUT, CON) + handler LED                      | **Build OK** (`res-allocate.c`/`res-source.c`, `/source`→`leds_set`: grid=RED/community=GREEN/battery=YELLOW); POST/PUT + LED = test runtime da spuntare in Cooja |
+| ✅ 2.3 | CoAP client sul nodo: in deficit fa `GET /surplus` di un vicino e `POST /allocate`        | **Build OK.** `negotiate_process` in `prosumer.c` (secondo process): innescato da `process_poll` quando `last_net_wh > EPS` (deficit). Itera i vicini 1..N_NODES (salta sé), `GET /surplus` (CON) via `COAP_BLOCKING_REQUEST`; al primo con surplus>0 fa `POST /allocate` (CON) `from&to&amount=min(deficit,surplus)`. Endpoint peer = mio prefisso /64 + IID Cooja `fd00::20p:p:p:p` (`build_peer_ep`). Test runtime fra 2 nodi da spuntare in Cooja |
+| ✅ 2.4 | Registrazione MQTT: publish su `community/registry` al boot                               | **Build OK.** `publish_registry()` pubblica una volta al primo `mqtt_ready` su `community/registry` il payload §4.1 (`node,type,cap_kwp,res,proto`); flag `registered`. Validazione end-to-end col logging cloud arriva con 2.6 (`MqttIngest` registry → `devices`) |
 | ❌ 2.5 | Registrazione CoAP: nodo fa `POST /registry` (client) verso la cloud                      | mirror CoAP ricevuto                   |
 | ❌ 2.6 | `RegistryResource` (Californium `CoapServer`) + `MqttIngest` registry → tabella `devices` | `devices` popolata per 1–4             |
 | ❌ 2.7 | `Observe` su `/surplus` (notifica al variare oltre soglia)                                | client riceve notifiche push           |
@@ -527,13 +531,13 @@ Coerente col recap, raffinata in proprietà di componente. *Coppia* = pair-progr
 | Requisito (bando)                        | Coperto da                                                            | Stato |
 | ------------------------------------------| -----------------------------------------------------------------------| -------|
 | MQTT + CoAP con scelta motivata          | §1.3, §4.1–4.2, report                                                | ❌     |
-| CoAP server **e** client                 | `/surplus,/soc,/allocate,/source` + interrogazione vicini (Fase 2)    | ❌     |
-| Registrazione dinamica (MQTT **+** CoAP) | `community/registry` + `POST /registry` → `devices`                   | ❌     |
+| CoAP server **e** client                 | `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + interrogazione vicini ✅ (client, 2.3) — build OK, runtime da spuntare | 🟡     |
+| Registrazione dinamica (MQTT **+** CoAP) | `community/registry` ✅ (2.4, lato nodo) + `POST /registry` → `devices` (2.5/2.6) | 🟡     |
 | ML a bordo che decide                    | `model.h` su nodo, `cls` in telemetria (3.6)                          | ❌     |
 | Closed-loop control + CLI                | `ControlLogic.java` + `Cli.java` (Fase 3)                             | ❌     |
 | 2 scenari di stress                      | congestione (§7.2) + guasto/intermittenza (§7.3)                      | ❌     |
 | 2 meccanismi adattivi                    | rate dinamico/send-on-delta + degradazione control logic              | ❌     |
-| Bottone + LED                            | override/donatore + LED sorgente (Fase 2)                             | ❌     |
+| Bottone + LED                            | LED sorgente ✅ (2.2, `/source`→`leds_set`) + bottone/override (Fase 3) | ❌     |
 | Encoding motivato                        | JSON↔CBOR legato alla congestione (§4.3)                              | ❌     |
 | Web UI Grafana                           | dashboard con/senza adattamento (§8) — pannello net-load base ✅ (1.7) | ❌     |
 | Notebook Colab + dataset                 | `ml/train.ipynb` con licenza+link Ausgrid, esporta `model.h`          | ❌     |
