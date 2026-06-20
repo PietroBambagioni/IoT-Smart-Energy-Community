@@ -19,8 +19,14 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 - ✅ **Fase 1.5** — simulazione Cooja a **2 nodi prosumer + border router**, **validata end-to-end**: `.csc` salvato (`firmware/prosumer/community-2nodes.csc`) → `mosquitto_sub` riceve in parallelo `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti.
 - ✅ **Fase 1.6** — `MqttIngest` (Paho) **validato end-to-end**: Cloud App Java (`cloud/`) si sottoscrive a `community/+/telemetry`, deserializza il JSON (Jackson) e inserisce in `measurements` via JDBC + HikariCP. Run con Mosquitto + MySQL: 4 telemetrie (2 nodi) → 4 righe in `measurements`; payload malformato scartato senza crash. (Task 0.4 ✅: DB `comunita` + 4 tabelle.)
 - ✅ **Fase 1.7** — pannello Grafana **"Net-load per nodo"** validato sul flusso reale mote→MQTT→cloud→MySQL→Grafana (due curve, una per nodo) → **milestone M1 raggiunta**. `grafana/docker-compose.yml` avvia Grafana; datasource MySQL + pannello creati nella UI (export `grafana/dashboard.json` da committare). Guida: [`docs/guida_test_1.7_grafana.md`](docs/guida_test_1.7_grafana.md). **Gotcha fuso**: `ts` salvato in **UTC** + datasource *Session timezone = UTC* (altrimenti "no data").
-- ✅ **Fase 2.1–2.2** — **server CoAP sul nodo**: risorse `/surplus`,`/soc` (GET), `/allocate` (POST,CON), `/source` (PUT,CON → LED) in `firmware/prosumer/resources/`. Firmware **compila** (`make TARGET=cooja` linka `prosumer.cooja`); test runtime `coap` GET/POST/PUT + LED da spuntare in Cooja.
-- ❌ Fasi 2.3–5 e ML (§5): client CoAP + registrazione dinamica (MQTT+CoAP) + Observe, control logic + CLI + ML a bordo, stress + adattivi, report/demo.
+- ✅ **Fase 2 completa (codice + build OK)** — CoAP server/client sul nodo + registrazione dinamica su **entrambi** i protocolli + Observe:
+  - **2.1–2.2** server CoAP: `/surplus`,`/soc` (GET), `/allocate` (POST,CON), `/source` (PUT,CON → **LED** grid/community/battery) in `firmware/prosumer/resources/`.
+  - **2.3** client CoAP: in deficit `negotiate_process` fa `GET /surplus` dei vicini + `POST /allocate` (CON, `min(deficit,surplus)`).
+  - **2.4–2.5** registrazione dinamica: `community/registry` (MQTT) **+** `POST /registry` (CoAP, `register_process`) verso la cloud, stesso payload §4.1.
+  - **2.6** cloud: `MqttIngest` (registry) **+** `coap/RegistryResource` (Californium `CoapServer`) → upsert idempotente in `devices` (POJO `model/Device`); `App` avvia il CoAP server su `fd00::1:5683`.
+  - **2.7** ✅ **Observe `/surplus` validato a runtime** (sim 4 prosumer + BR): `EVENT_RESOURCE` push-on-delta; client `coap-client -L 17 -s` riceve le notifiche push. Guida: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
+  - Residui: test runtime negoziazione 2.3 fra 2 nodi e popolamento `devices` (2.6) lato cloud.
+- ❌ Fasi 3–5 e ML (§5): control logic + CLI + ML a bordo (+ bottone), stress + adattivi, report/demo.
 
 ## Codice dei prof (`file_prof/`)
 
@@ -97,14 +103,18 @@ SERVER porta 60001 già configurato): `mosquitto_sub` riceve in parallelo `commu
 Guida completa e troubleshooting: [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
 
 Dalla **Fase 2** il nodo è anche **server CoAP** (risorse in `firmware/prosumer/resources/`):
-`/surplus`,`/soc` (GET), `/allocate` (POST,CON), `/source` (PUT,CON → LED grid/community/battery).
-Provale da host con il client `coap`, es.:
+`/surplus`,`/soc` (GET, `/surplus` **Observable**), `/allocate` (POST,CON), `/source` (PUT,CON → LED grid/community/battery),
+ed è anche **client CoAP** (in deficit negozia coi vicini) e fa `POST /registry` alla cloud al boot.
+Provale da host con **libcoap** `coap-client` — **sempre `-L 17`** (disattiva il `Request-Tag` che Contiki rifiuterebbe con `4.00 Bad Request`) e URL **tra apici** (in zsh le `[...]` sono un glob):
 
 ```bash
-coap get  coap://[<ip-nodo>]/surplus
-coap put  coap://[<ip-nodo>]/source -e "source=community"   # → LED verde
-coap post coap://[<ip-nodo>]/allocate -e "from=3&to=1&amount=0.2"
+coap-client -m get -L 17 'coap://[<ip-nodo>]/surplus'
+coap-client -m get -L 17 -s 120 'coap://[<ip-nodo>]/surplus'              # Observe (push, 2.7)
+coap-client -m put -L 17 -e 'source=community' 'coap://[<ip-nodo>]/source'   # → LED verde
+coap-client -m post -L 17 -e 'from=3&to=1&amount=0.2' 'coap://[<ip-nodo>]/allocate'
 ```
+
+> **Gotcha collisione prefisso `fd00::/64`**: se la LAN dell'host usa già `fd00::/64`, ping/CoAP verso i nodi escono su `en0` invece che nel tunnel → tutti irraggiungibili. Fix: host-route `/128` su `utun11` o prefisso `fd11::/64`. Procedura completa nel test Observe: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
 
 ### 5. Grafana ✅ (Fase 1.7 — milestone M1)
 

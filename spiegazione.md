@@ -6,8 +6,10 @@
 > `file_prof/` (lab dei prof) → `CLAUDE.md`. Qui si spiega; lì si decide.
 >
 > Aggiornato al **2026-06-20**. Stato: **Fase 1 completa ✅ (M1 raggiunta)** — telemetria reale
-> nodo→MQTT→cloud→MySQL→Grafana; **Fase 2 avviata** — server CoAP sul nodo (2.1/2.2 ✅, build OK),
-> restano 2.3–2.7; poi Fasi 3–5.
+> nodo→MQTT→cloud→MySQL→Grafana; **Fase 2 completa ✅ (codice + build OK)** — CoAP server+client
+> sul nodo, registrazione dinamica MQTT+CoAP → `devices`, `/surplus` Observable (Observe validato a
+> runtime con `coap-client -L 17`); restano test runtime minori (negoziazione 2 nodi, `devices`).
+> Prossimo: Fasi 3–5 (control logic + CLI + ML a bordo; stress + adattivi; report/demo).
 
 ---
 
@@ -192,10 +194,11 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 
 ---
 
-## 6. Cosa abbiamo **fatto** (Fase 1 completa + 2.1–2.2)
+## 6. Cosa abbiamo **fatto** (Fase 1 completa + Fase 2 completa)
 
 > Traguardo della Fase 1 = **M1 ✅ raggiunta**: due nodi pubblicano telemetria reale via MQTT, la
-> cloud la salva in MySQL, Grafana la mostra. Poi è partita la **Fase 2** (server CoAP sul nodo).
+> cloud la salva in MySQL, Grafana la mostra. Poi **Fase 2 completa** (codice + build OK): il nodo è
+> server **e** client CoAP, si registra su entrambi i protocolli, `/surplus` è Observable (M2).
 
 - **1.1–1.2 — Dati pronti.** `prepare.py` produce `nodes.parquet` (210.432 righe) e `node_data.h`
   (4 nodi × 672 slot = 2 settimane). *Teoria:* preparazione dati + "embedding" della serie nel firmware
@@ -229,31 +232,52 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
   battery=giallo → **primo uso del LED**). *Teoria:* CoAP server in stile **Lab 7 (Righetti)** —
   `RESOURCE(...)` + handler con `coap_set_payload`; l'affidabilità CON è gestita dal core CoAP.
   `prosumer-app.h` separa lo **stato del nodo** (in `prosumer.c`) dalle **risorse**.
+- **2.3 — Client CoAP** ✅ (build OK). Quando il nodo si prevede in deficit, un secondo process
+  `negotiate_process` interroga i vicini (`GET /surplus`, CON) e al primo donatore con surplus>0 fa
+  `POST /allocate` (CON, `min(deficit,surplus)`). È la metà "client" del requisito *CoAP server **e**
+  client*. L'endpoint del vicino è costruito dal prefisso /64 locale + IID Cooja (`build_peer_ep`).
+- **2.4–2.5 — Registrazione dinamica su entrambi i protocolli** ✅ (build OK). Al boot il nodo si
+  annuncia sia su `community/registry` (**MQTT**, `publish_registry`) sia con `POST /registry`
+  (**CoAP**, `register_process` → `coap://[fd00::1]:5683` della cloud). Stesso payload §4.1 condiviso
+  (`build_registry_json`). *Teoria:* "registrazione dinamica su entrambi i protocolli" del bando.
+- **2.6 — Cloud: directory `devices`** ✅ (build OK, `mvn compile`). La cloud popola `devices` da
+  **entrambi** i canali: `MqttIngest` sottoscrive anche `community/registry`, e `RegistryResource`
+  (Californium `CoapServer` su `fd00::1:5683`) gestisce `POST /registry`; entrambi fanno
+  `Db.upsertDevice` **idempotente** (`ON DUPLICATE KEY` su `id`, così i due canali non duplicano).
+  POJO `model/Device`. *Requisito chiuso:* directory dei dispositivi nel DB.
+- **2.7 — Observe su `/surplus`** ✅ (build OK + **validato a runtime**). La risorsa è `EVENT_RESOURCE`
+  (attributo `obs`): il nodo invia **notifiche push** quando il surplus varia oltre soglia
+  (push-on-delta, `SURPLUS_OBS_DELTA_WH`=50 Wh). Provato in Cooja (4 prosumer + BR) con
+  `coap-client -m get -L 17 -s 120 'coap://[<nodo>]/surplus'` → arrivano le notifiche. *Gotcha runtime
+  (in guida):* collisione prefisso `fd00::/64` con la LAN (host-route su `utun11` o prefisso `fd11::/64`),
+  `coap-client` necessita `-L 17` (libcoap manda `Request-Tag` che Contiki rifiuta → `4.00`), URL tra
+  apici (glob zsh). *Teoria:* Observe = il "pub/sub" di CoAP, evita il polling. Guida:
+  `docs/guida_test_2.7_observe.md`.
 
 ---
 
 ## 7. Cosa stiamo facendo **adesso**
 
-**Fase 2 — completare il CoAP e la registrazione** (M1 è chiusa; il server CoAP 2.1/2.2 è fatto). Restano:
-- **2.3 — Client CoAP**: quando un nodo si prevede in deficit fa da **client** verso un vicino
-  (`GET /surplus`, poi `POST /allocate`). È la metà "client" del requisito *CoAP server **e** client*.
-- **2.4–2.6 — Registrazione dinamica su entrambi i protocolli**: al boot il nodo si annuncia sia su
-  `community/registry` (MQTT) sia con `POST /registry` (CoAP) → la cloud popola la tabella `devices`.
-- **2.7 — Observe** su `/surplus`: il vicino riceve notifiche **push** quando il surplus cambia.
+**Fase 2 chiusa** (M2 lato codice/build). Il prossimo blocco è la **Fase 3 — control logic
+closed-loop + CLI + ML a bordo** (→ M3): la cloud abbina surplus↔deficit e attua sugli attuatori, la
+CLI dà l'input utente, il modello ML decide a bordo. Vedi §8.
 
-Residuo minore di M1: committare l'export `grafana/dashboard.json`.
+Residui aperti, minori: (1) **test runtime** di Fase 2 ancora da spuntare — negoziazione CoAP fra 2
+nodi (2.3) e popolamento `devices` lato cloud (2.6, con la Cloud App in esecuzione); (2) committare
+l'export `grafana/dashboard.json` (coda di M1).
 
 ---
 
 ## 8. Cosa **faremo** (Fasi 2–5)
 
-### Fase 2 — CoAP server/client + registrazione dinamica → **M2**
-Aggiunge il **CoAP** e la **registrazione**. Il nodo espone `/surplus` e `/soc` (GET), `/allocate`
-(POST,CON) e `/source` (PUT,CON→LED) — **già fatto: 2.1/2.2 ✅, build OK**; diventa anche **client** (in deficit interroga il `/surplus` di
-un vicino e fa `POST /allocate`). Ogni nodo si **registra al boot su entrambi i protocolli**
+### Fase 2 — CoAP server/client + registrazione dinamica → **M2** ✅ (codice + build OK)
+**Completata** (dettaglio in §6, 2.1–2.7). Il nodo espone `/surplus` e `/soc` (GET), `/allocate`
+(POST,CON) e `/source` (PUT,CON→LED) ed è anche **client** (in deficit interroga il `/surplus` di un
+vicino e fa `POST /allocate`). Ogni nodo si **registra al boot su entrambi i protocolli**
 (`community/registry` MQTT + `POST /registry` CoAP); la cloud (server Californium `/registry` + ingest
-MQTT) popola la tabella `devices`. `/surplus` diventa **Observable** (push). *Requisiti chiusi:*
-CoAP server+client, registrazione dinamica su entrambi i protocolli, primo uso del **LED**.
+MQTT) popola la tabella `devices` con upsert idempotente. `/surplus` è **Observable** (push, Observe
+validato a runtime). *Requisiti chiusi:* CoAP server+client, registrazione dinamica su entrambi i
+protocolli, primo uso del **LED**. *Residui:* test runtime negoziazione (2.3) e `devices` (2.6).
 
 ### Fase 3 — Control logic closed-loop + CLI + ML a bordo → **M3**
 La cloud (`ControlLogic`) partiziona donatori/richiedenti e calcola gli abbinamenti (`min(surplus,
@@ -298,9 +322,9 @@ prima** dell'esame.
 
 | Requisito (bando) | Dove |
 |---|---|
-| MQTT **e** CoAP, scelta motivata | MQTT (Fase 1.4), CoAP (Fase 2); §3.5 |
-| CoAP **server e client** | server `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + interrogazione vicini (client, 2.3) |
-| Registrazione dinamica (MQTT **+** CoAP) | `community/registry` + `POST /registry` → `devices` (2.4–2.6) |
+| MQTT **e** CoAP, scelta motivata | MQTT (Fase 1.4) ✅, CoAP (Fase 2) ✅; §3.5 |
+| CoAP **server e client** | server `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + client (interrogazione vicini ✅ 2.3, `POST /registry` ✅ 2.5) + `/surplus` Observable ✅ (2.7) |
+| Registrazione dinamica (MQTT **+** CoAP) | `community/registry` ✅ (2.4) + `POST /registry` ✅ (2.5) → cloud `MqttIngest`+`RegistryResource` → `devices` ✅ (2.6) |
 | ML a bordo che decide | `model.h` sul nodo, `cls` in telemetria (3.6) |
 | Closed-loop control + input utente (CLI) | `ControlLogic` + `Cli` (Fase 3) |
 | 2 scenari di stress + 2 adattivi | congestione + guasto; rate/CBOR + degradazione (Fase 4) |

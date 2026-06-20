@@ -55,6 +55,10 @@
  * Placeholder finché in Fase 3 non arriva model.h con la decisione ML. */
 #define EPS_WH                  50
 
+/* Soglia di variazione del surplus (Wh) oltre la quale si notificano gli
+ * observer di /surplus (Fase 2.7): evita notifiche per micro-variazioni. */
+#define SURPLUS_OBS_DELTA_WH    50
+
 /* SoC batteria: placeholder finché la batteria non è modellata (Fase 3). */
 #define SOC_PLACEHOLDER         0.50f
 
@@ -64,6 +68,10 @@
 
 /* Topic di registrazione (§4.1): pubblicato una volta al boot. */
 #define REGISTRY_TOPIC          "community/registry"
+
+/* Endpoint CoAP della cloud (Californium legato lato tun, §1.3): la registrazione
+ * CoAP (2.5) ne specchia la /registry. Porta CoAP di default (5683). */
+#define COAP_CLOUD_EP           "coap://[fd00::1]:5683"
 
 /* Buffer (dimensioni come nel lab). */
 #define BUFFER_SIZE             64
@@ -97,6 +105,8 @@ static unsigned slot;       /* slot temporale corrente nei dati */
 static unsigned seq;        /* contatore monotòno per nodo → base del PDR */
 static int last_net_wh;     /* net dell'ultima telemetria (Wh) → innesco negoziazione */
 static bool registered;     /* registrazione MQTT già pubblicata (§4.1, 2.4) */
+static int last_surplus_wh; /* ultimo surplus notificato via Observe (Wh, 2.7) */
+static bool surplus_obs_init; /* prima notifica Observe ancora da inviare (2.7) */
 
 /* Fase 2 (CoAP server): sorgente attiva + risorse definite in resources/. */
 static const char *active_source = "grid";
@@ -111,7 +121,8 @@ static bool negotiating;        /* negoziazione in corso → niente ri-entranza 
 
 PROCESS(prosumer_process, "Prosumer node (data + MQTT)");
 PROCESS(negotiate_process, "Prosumer CoAP negotiation");
-AUTOSTART_PROCESSES(&prosumer_process, &negotiate_process);
+PROCESS(register_process, "Prosumer CoAP registration");
+AUTOSTART_PROCESSES(&prosumer_process, &negotiate_process, &register_process);
 
 /*---------------------------------------------------------------------------*/
 /* Classe surplus/neutro/deficit a soglia (segno del net in Wh).             */
@@ -259,15 +270,43 @@ publish_telemetry(void)
   seq++;      /* messaggio accodato: avanza il contatore di sequenza */
 }
 /*---------------------------------------------------------------------------*/
+/* Payload di registrazione (§4.1): condiviso da MQTT (2.4) e CoAP (2.5). */
+static int
+build_registry_json(char *buf, int len)
+{
+  return snprintf(buf, len,
+                  "{\"node\":%u,\"type\":\"prosumer\",\"cap_kwp\":%s,"
+                  "\"res\":[\"/surplus\",\"/soc\",\"/allocate\",\"/source\"],"
+                  "\"proto\":[\"mqtt\",\"coap\"]}",
+                  node_num, CAP_KWP_STR);
+}
+/*---------------------------------------------------------------------------*/
+/* Observe /surplus (Fase 2.7): notifica gli observer solo se il surplus dello
+ * slot corrente varia oltre soglia rispetto all'ultimo notificato (push-on-delta,
+ * indipendente da MQTT). res_surplus.trigger() richiama res_event_handler. */
+static void
+notify_surplus_observers(void)
+{
+  float surplus = gen_data[idx][slot] - cons_data[idx][slot];
+  int surplus_wh = (int)(surplus * 1000.0f + (surplus >= 0.0f ? 0.5f : -0.5f));
+  int delta = surplus_wh - last_surplus_wh;
+  if(delta < 0) {
+    delta = -delta;
+  }
+  if(surplus_obs_init && delta <= SURPLUS_OBS_DELTA_WH) {
+    return;   /* variazione sotto soglia: niente notifica */
+  }
+  last_surplus_wh = surplus_wh;
+  surplus_obs_init = true;
+  res_surplus.trigger();
+  printf("CoAP /surplus: notify observers (surplus=%d Wh)\n", surplus_wh);
+}
+/*---------------------------------------------------------------------------*/
 /* Registrazione dinamica MQTT (§4.1, Fase 2.4): pubblicata una volta al boot. */
 static void
 publish_registry(void)
 {
-  int len = snprintf(app_buffer, APP_BUFFER_SIZE,
-                     "{\"node\":%u,\"type\":\"prosumer\",\"cap_kwp\":%s,"
-                     "\"res\":[\"/surplus\",\"/soc\",\"/allocate\",\"/source\"],"
-                     "\"proto\":[\"mqtt\",\"coap\"]}",
-                     node_num, CAP_KWP_STR);
+  int len = build_registry_json(app_buffer, APP_BUFFER_SIZE);
 
   if(len <= 0 || len >= APP_BUFFER_SIZE) {
     printf("MQTT: registry troppo lungo, registrazione saltata\n");
@@ -311,6 +350,18 @@ client_allocate_handler(coap_message_t *response)
     return;
   }
   printf("CoAP client: POST /allocate -> %u.%02u\n",
+         response->code >> 5, response->code & 0x1f);
+}
+/*---------------------------------------------------------------------------*/
+/* Handler della risposta a POST /registry verso la cloud (CoAP client, 2.5).  */
+static void
+client_register_handler(coap_message_t *response)
+{
+  if(response == NULL) {
+    printf("CoAP register: POST /registry -> timeout (cloud non raggiungibile)\n");
+    return;
+  }
+  printf("CoAP register: POST /registry -> %u.%02u\n",
          response->code >> 5, response->code & 0x1f);
 }
 /*---------------------------------------------------------------------------*/
@@ -422,9 +473,13 @@ PROCESS_THREAD(prosumer_process, ev, data)
       }
 
       if(state == STATE_CONNECTED) {
-        /* Registrazione dinamica MQTT una sola volta, appena pronti (2.4). */
+        /* Registrazione dinamica una sola volta, appena pronti: MQTT (2.4) +
+         * mirror CoAP POST /registry verso la cloud (2.5). */
         if(!registered && mqtt_ready(&conn)) {
           publish_registry();
+          if(registered) {
+            process_poll(&register_process);
+          }
         }
         /* Una telemetria per slot: pubblica e avanza il tempo simulato. */
         if(etimer_expired(&pub_timer)) {
@@ -439,6 +494,8 @@ PROCESS_THREAD(prosumer_process, ev, data)
           } else {
             printf("MQTT: non pronto, telemetria rimandata (slot=%u)\n", slot);
           }
+          /* 2.7: notifica push agli observer di /surplus (indipendente da MQTT). */
+          notify_surplus_observers();
           slot = (slot + 1) % N_SLOTS;
           etimer_reset(&pub_timer);
         }
@@ -515,6 +572,35 @@ PROCESS_THREAD(negotiate_process, ev, data)
 
     negotiating = false;
   }
+
+  PROCESS_END();
+}
+/*---------------------------------------------------------------------------*/
+/* Fase 2.5 — registrazione CoAP: il nodo fa da CLIENT verso la cloud con
+ * POST /registry (CON), specchiando il payload §4.1 della registrazione MQTT.
+ * One-shot al boot (svegliato da process_poll quando la rete è pronta). */
+PROCESS_THREAD(register_process, ev, data)
+{
+  static coap_endpoint_t cloud_ep;
+  static coap_message_t request[1];
+  static char body[APP_BUFFER_SIZE];
+  static int blen;
+
+  PROCESS_BEGIN();
+
+  PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_POLL);
+
+  if(coap_endpoint_parse(COAP_CLOUD_EP, strlen(COAP_CLOUD_EP), &cloud_ep) == 0) {
+    printf("CoAP register: endpoint cloud non valido (%s)\n", COAP_CLOUD_EP);
+    PROCESS_EXIT();
+  }
+
+  blen = build_registry_json(body, sizeof(body));
+  coap_init_message(request, COAP_TYPE_CON, COAP_POST, 0);
+  coap_set_header_uri_path(request, "/registry");
+  coap_set_payload(request, (uint8_t *)body, blen);
+  printf("CoAP register: POST %s/registry  %s\n", COAP_CLOUD_EP, body);
+  COAP_BLOCKING_REQUEST(&cloud_ep, request, client_register_handler);
 
   PROCESS_END();
 }

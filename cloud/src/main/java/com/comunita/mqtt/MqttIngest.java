@@ -1,6 +1,7 @@
 package com.comunita.mqtt;
 
 import com.comunita.db.Db;
+import com.comunita.model.Device;
 import com.comunita.model.Telemetry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
@@ -14,28 +15,30 @@ import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 /**
  * Ingest MQTT della telemetria (Paho client, §1.2 / Fase 1.6 del piano).
  *
- * Si sottoscrive a community/+/telemetry, deserializza il JSON §4.1 in Telemetry
- * (Jackson) e lo inserisce in `measurements` (Db). Paho invoca i callback su un
- * thread interno: niente async esplicito (§1.3).
+ * Si sottoscrive a community/+/telemetry (→ `measurements`) e community/registry
+ * (→ directory `devices`, Fase 2.6), deserializza il JSON §4.1 con Jackson e
+ * delega a Db. Paho invoca i callback su un thread interno: niente async (§1.3).
  *
  * QoS 0 per la telemetria (flusso continuo, la perdita la misura il PDR via seq).
- * La registrazione (community/registry) e i comandi CoAP arrivano nelle Fasi 2–3.
+ * I comandi CoAP arrivano nelle Fasi 2–3.
  */
 public final class MqttIngest implements MqttCallback {
 
     private final MqttClient client;
     private final String telemetryTopic;
+    private final String registryTopic;
     private final Db db;
     private final ObjectMapper json = new ObjectMapper();
 
-    public MqttIngest(String broker, String clientId, String telemetryTopic, Db db)
-            throws MqttException {
+    public MqttIngest(String broker, String clientId, String telemetryTopic,
+                      String registryTopic, Db db) throws MqttException {
         this.client = new MqttClient(broker, clientId, new MemoryPersistence());
         this.telemetryTopic = telemetryTopic;
+        this.registryTopic = registryTopic;
         this.db = db;
     }
 
-    /** Connette al broker e sottoscrive il topic della telemetria. */
+    /** Connette al broker e sottoscrive telemetria + registrazione. */
     public void start() throws MqttException {
         MqttConnectOptions opts = new MqttConnectOptions();
         opts.setCleanSession(true);
@@ -43,7 +46,9 @@ public final class MqttIngest implements MqttCallback {
         client.setCallback(this);
         client.connect(opts);
         client.subscribe(telemetryTopic, 0);
-        System.out.println("MqttIngest: connesso, sub " + telemetryTopic);
+        client.subscribe(registryTopic, 0);
+        System.out.println("MqttIngest: connesso, sub " + telemetryTopic
+                + " + " + registryTopic);
     }
 
     public void stop() throws MqttException {
@@ -56,6 +61,12 @@ public final class MqttIngest implements MqttCallback {
     @Override
     public void messageArrived(String topic, MqttMessage message) {
         try {
+            if (topic.equals(registryTopic)) {
+                Device d = json.readValue(message.getPayload(), Device.class);
+                db.upsertDevice(d);
+                System.out.printf("registry MQTT <- node=%d type=%s%n", d.node, d.type);
+                return;
+            }
             Telemetry t = json.readValue(message.getPayload(), Telemetry.class);
             db.insertMeasurement(t);
             System.out.printf("ingest %s -> node=%d seq=%d net=%.3f%n",
