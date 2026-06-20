@@ -29,11 +29,14 @@
 #include "sys/etimer.h"
 #include "sys/node-id.h"
 #include "mqtt.h"
+#include "coap-engine.h"
+#include "dev/leds.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
 
 #include "node_data.h"
+#include "prosumer-app.h"
 
 /*---------------------------------------------------------------------------*/
 /* Configurazione MQTT (contratto §4.1; broker Mosquitto sull'host via tun).   */
@@ -85,6 +88,10 @@ static unsigned node_num;   /* id logico del nodo: 1..N (== idx+1) */
 static unsigned slot;       /* slot temporale corrente nei dati */
 static unsigned seq;        /* contatore monotòno per nodo → base del PDR */
 
+/* Fase 2 (CoAP server): sorgente attiva + risorse definite in resources/. */
+static const char *active_source = "grid";
+extern coap_resource_t res_surplus, res_soc, res_allocate, res_source;
+
 PROCESS(prosumer_process, "Prosumer node (data + MQTT)");
 AUTOSTART_PROCESSES(&prosumer_process);
 
@@ -114,6 +121,47 @@ fmt_kwh(char *buf, size_t len, float kwh)
     milli = -milli;
   }
   snprintf(buf, len, "%s%d.%03d", sign, milli / 1000, milli % 1000);
+}
+/*---------------------------------------------------------------------------*/
+/* API per le risorse CoAP (Fase 2): leggono/aggiornano lo stato del nodo. */
+void
+prosumer_surplus_str(char *buf, int len)
+{
+  /* surplus = gen - cons dello slot corrente (>0 offre, <0 chiede). */
+  fmt_kwh(buf, (size_t)len, gen_data[idx][slot] - cons_data[idx][slot]);
+}
+void
+prosumer_soc_str(char *buf, int len)
+{
+  fmt_kwh(buf, (size_t)len, SOC_PLACEHOLDER);
+}
+const char *
+prosumer_source(void)
+{
+  return active_source;
+}
+int
+prosumer_set_source(const char *src)
+{
+  if(strcmp(src, "grid") == 0) {
+    active_source = "grid";
+    leds_set(LEDS_RED);
+  } else if(strcmp(src, "community") == 0) {
+    active_source = "community";
+    leds_set(LEDS_GREEN);
+  } else if(strcmp(src, "battery") == 0) {
+    active_source = "battery";
+    leds_set(LEDS_YELLOW);
+  } else {
+    return 0;   /* sorgente non valida */
+  }
+  printf("CoAP /source: sorgente=%s -> LED\n", active_source);
+  return 1;
+}
+void
+prosumer_on_allocate(const char *from, const char *to, const char *amount)
+{
+  printf("CoAP /allocate: from=%s to=%s amount=%s kWh\n", from, to, amount);
 }
 /*---------------------------------------------------------------------------*/
 /* Rete operativa: indirizzo globale preferito + default route presenti.      */
@@ -217,6 +265,14 @@ PROCESS_THREAD(prosumer_process, ev, data)
          (unsigned)node_id, idx, node_num, (unsigned)N_NODES, (unsigned)N_SLOTS);
   printf("MQTT: client_id=%s topic=%s broker=[%s]:%u\n",
          client_id, pub_topic, broker_ip, DEFAULT_BROKER_PORT);
+
+  /* Fase 2: attiva il server CoAP (risorse §4.2). */
+  coap_activate_resource(&res_surplus, "surplus");
+  coap_activate_resource(&res_soc, "soc");
+  coap_activate_resource(&res_allocate, "allocate");
+  coap_activate_resource(&res_source, "source");
+  leds_set(LEDS_RED);   /* sorgente di default: grid */
+  printf("CoAP: server attivo (/surplus /soc /allocate /source)\n");
 
   /* Registrazione del client presso il modulo MQTT. */
   mqtt_register(&conn, &prosumer_process, client_id, mqtt_event,

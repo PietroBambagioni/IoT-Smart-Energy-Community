@@ -357,15 +357,15 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 
 ### Fase 2 — CoAP server/client + registrazione dinamica
 
-| # | Task | Done quando |
-|---|---|---|
-| ❌ 2.1 | Risorse CoAP server sul nodo: `/surplus`, `/soc` (GET) | `coap GET` dall'host ritorna valori |
-| ❌ 2.2 | Risorsa `/allocate` (POST, CON) e `/source` (PUT, CON) + handler LED | POST/PUT cambiano stato e LED in Cooja |
-| ❌ 2.3 | CoAP client sul nodo: in deficit fa `GET /surplus` di un vicino e `POST /allocate` | log di negoziazione fra due nodi |
-| ❌ 2.4 | Registrazione MQTT: publish su `community/registry` al boot | cloud logga la registrazione |
-| ❌ 2.5 | Registrazione CoAP: nodo fa `POST /registry` (client) verso la cloud | mirror CoAP ricevuto |
-| ❌ 2.6 | `RegistryResource` (Californium `CoapServer`) + `MqttIngest` registry → tabella `devices` | `devices` popolata per 1–4 |
-| ❌ 2.7 | `Observe` su `/surplus` (notifica al variare oltre soglia) | client riceve notifiche push |
+| #     | Task                                                                                      | Done quando                            |
+| -------| -------------------------------------------------------------------------------------------| ----------------------------------------|
+| ❌ 2.1 | Risorse CoAP server sul nodo: `/surplus`, `/soc` (GET)                                    | `coap GET` dall'host ritorna valori    |
+| ❌ 2.2 | Risorsa `/allocate` (POST, CON) e `/source` (PUT, CON) + handler LED                      | POST/PUT cambiano stato e LED in Cooja |
+| ❌ 2.3 | CoAP client sul nodo: in deficit fa `GET /surplus` di un vicino e `POST /allocate`        | log di negoziazione fra due nodi       |
+| ❌ 2.4 | Registrazione MQTT: publish su `community/registry` al boot                               | cloud logga la registrazione           |
+| ❌ 2.5 | Registrazione CoAP: nodo fa `POST /registry` (client) verso la cloud                      | mirror CoAP ricevuto                   |
+| ❌ 2.6 | `RegistryResource` (Californium `CoapServer`) + `MqttIngest` registry → tabella `devices` | `devices` popolata per 1–4             |
+| ❌ 2.7 | `Observe` su `/surplus` (notifica al variare oltre soglia)                                | client riceve notifiche push           |
 
 **Milestone M2:** ogni nodo è server **e** client CoAP, si registra dinamicamente su **entrambi** i protocolli, la directory `devices` si popola da sola.
 
@@ -524,22 +524,22 @@ Coerente col recap, raffinata in proprietà di componente. *Coppia* = pair-progr
 
 ## 13 · Checklist di consegna (mappata ai requisiti)
 
-| Requisito (bando) | Coperto da | Stato |
-|---|---|---|
-| MQTT + CoAP con scelta motivata | §1.3, §4.1–4.2, report | ❌ |
-| CoAP server **e** client | `/surplus,/soc,/allocate,/source` + interrogazione vicini (Fase 2) | ❌ |
-| Registrazione dinamica (MQTT **+** CoAP) | `community/registry` + `POST /registry` → `devices` | ❌ |
-| ML a bordo che decide | `model.h` su nodo, `cls` in telemetria (3.6) | ❌ |
-| Closed-loop control + CLI | `ControlLogic.java` + `Cli.java` (Fase 3) | ❌ |
-| 2 scenari di stress | congestione (§7.2) + guasto/intermittenza (§7.3) | ❌ |
-| 2 meccanismi adattivi | rate dinamico/send-on-delta + degradazione control logic | ❌ |
-| Bottone + LED | override/donatore + LED sorgente (Fase 2) | ❌ |
-| Encoding motivato | JSON↔CBOR legato alla congestione (§4.3) | ❌ |
-| Web UI Grafana | dashboard con/senza adattamento (§8) — pannello net-load base ✅ (1.7) | ❌ |
-| Notebook Colab + dataset | `ml/train.ipynb` con licenza+link Ausgrid, esporta `model.h` | ❌ |
-| Documento ≤10 pagine | `docs/report.md` → PDF | ❌ |
-| Codice .zip | repo §2 impacchettato | ❌ |
-| Consegna ≥4 giorni prima | M5 | ❌ |
+| Requisito (bando)                        | Coperto da                                                            | Stato |
+| ------------------------------------------| -----------------------------------------------------------------------| -------|
+| MQTT + CoAP con scelta motivata          | §1.3, §4.1–4.2, report                                                | ❌     |
+| CoAP server **e** client                 | `/surplus,/soc,/allocate,/source` + interrogazione vicini (Fase 2)    | ❌     |
+| Registrazione dinamica (MQTT **+** CoAP) | `community/registry` + `POST /registry` → `devices`                   | ❌     |
+| ML a bordo che decide                    | `model.h` su nodo, `cls` in telemetria (3.6)                          | ❌     |
+| Closed-loop control + CLI                | `ControlLogic.java` + `Cli.java` (Fase 3)                             | ❌     |
+| 2 scenari di stress                      | congestione (§7.2) + guasto/intermittenza (§7.3)                      | ❌     |
+| 2 meccanismi adattivi                    | rate dinamico/send-on-delta + degradazione control logic              | ❌     |
+| Bottone + LED                            | override/donatore + LED sorgente (Fase 2)                             | ❌     |
+| Encoding motivato                        | JSON↔CBOR legato alla congestione (§4.3)                              | ❌     |
+| Web UI Grafana                           | dashboard con/senza adattamento (§8) — pannello net-load base ✅ (1.7) | ❌     |
+| Notebook Colab + dataset                 | `ml/train.ipynb` con licenza+link Ausgrid, esporta `model.h`          | ❌     |
+| Documento ≤10 pagine                     | `docs/report.md` → PDF                                                | ❌     |
+| Codice .zip                              | repo §2 impacchettato                                                 | ❌     |
+| Consegna ≥4 giorni prima                 | M5                                                                    | ❌     |
 
 ---
 
