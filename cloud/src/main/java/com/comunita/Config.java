@@ -37,7 +37,7 @@ public final class Config {
         // Inizia la ricerca partendo dal nodo radice dello YAML (l'intero file)
         Object node = root;
         
-        // Attraversa la struttura annidata dello YAML chiave per chiave (es. "mqtt", poi "port")
+        // Attraversa la struttura annidata dello YAML chiave per chiave (es. "coap", poi "port")
         for (String key : path) {
             // Converte il nodo corrente in mappa ed estrae il valore associato alla chiave corrente
             node = ((Map<String, Object>) node).get(key);
