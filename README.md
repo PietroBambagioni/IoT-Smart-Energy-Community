@@ -35,6 +35,7 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
   - **3.5** ✅ CLI picocli `cli/Cli.java` (`set-policy`/`set-price`/`status`) su stdin nel processo cloud, oggetti vivi → effetto live; aggiunto `MqttIngest.publishPrice` (`community/price`).
   - **3.6** ✅ ML a bordo: `ml/train.ipynb` (Colab) + `ml/export_model.py` → `model.h`; `prosumer.c` calcola le feature da `node_data.h` e mette `cls` = **output del modello**. Parità Python↔C **0/70080**, feature di bordo **0 mismatch su 2688 slot**. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
   - **3.8** ✅ reazione del nodo a `community/<id>/status` (flusso *cloud-directed*: `RegistryResource`+`NodeAddressRegistry` imparano l'IPv6 reale → `get_from_addr` nello status → `prosumer.c` fa `parse_status` e negozia verso il donatore) + **watchdog** di fallback autonomo. Parsing validato su host. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
+  - **3.9** ✅ **id dinamico assegnato dalla cloud** (build firmware + Java OK; runtime Cooja da spuntare): per un **firmware identico su tutti i dongle** (esame: 5 prosumer nRF52840 + BR, scalabile a qualsiasi N), l'id non è più `(node_id-1)%N_NODES` (su hardware `node_id` viene dall'EUI-64 → collisione mod N → `client_id` MQTT duplicati → flapping) ma **assegnato dalla cloud** al `POST /registry` e ritornato nella risposta. Cloud: `coap/IdAllocator` (idempotente `IID→id`), `RegistryResource` assegna+ritorna l'id, `CommandClient`/`Dispatcher` usano l'**indirizzo reale** dal `NodeAddressRegistry` per `PUT /source`. Nodo (`prosumer.c`): boot riordinato (CoAP register → id in RAM → MQTT), retry/backoff, ri-registrazione su silenzio cloud. Dettaglio: [`docs/design_id_dinamico.md`](docs/design_id_dinamico.md).
   - **Mancano**: **bottone** (override/islanding), la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`).
 - ✅ **ML (§5)** — notebook Colab `ml/train.ipynb` + `ml/export_model.py` → `model.h` (vedi Fase 3.6). ❌ **Fasi 4–5**: 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
 
@@ -104,7 +105,7 @@ mvn package           # genera il jar eseguibile
 java -jar target/cloud-0.1.0.jar   # ingest MQTT→MySQL + CoAP /registry + control loop + CLI — tienilo attivo (terminale interattivo) durante la sim
 ```
 La control logic legge la **policy** e la cadenza dalla sezione `control:` di `cloud/src/main/resources/config.yaml`
-(`policy: FAIRNESS|SOC|RECIPROCITY`, `loop_period_s`, `stale_timeout_s`); l'indirizzo dei nodi per i comandi CoAP da `coap.node_prefix`.
+(`policy: FAIRNESS|SOC|RECIPROCITY`, `loop_period_s`, `stale_timeout_s`); per i comandi CoAP (`PUT /source`) usa l'**indirizzo reale** del nodo appreso dalla registrazione (`NodeAddressRegistry`, Fase 3.9 — non più la convenzione `coap.node_prefix`, ora legacy).
 Con la Cloud App in un **terminale interattivo**, la **CLI (3.5)** accetta: `set-policy <fairness|soc|reciprocity>` (live), `set-price <v>` (pubblica `community/price`), `status` (policy + stato nodi), `quit`.
 
 ### 4. Nodi Cooja
@@ -129,7 +130,7 @@ Guida completa e troubleshooting: [`docs/guida_test_1.4_mqtt.md`](docs/guida_tes
 
 Dalla **Fase 2** il nodo è anche **server CoAP** (risorse in `firmware/prosumer/resources/`):
 `/surplus`,`/soc` (GET, `/surplus` **Observable**), `/allocate` (POST,CON), `/source` (PUT,CON → LED grid/community/battery),
-ed è anche **client CoAP** (in deficit negozia coi vicini) e fa `POST /registry` alla cloud al boot.
+ed è anche **client CoAP** (in deficit negozia coi vicini) e fa `POST /registry` alla cloud al boot, **da cui riceve l'id** assegnato (Fase 3.9 — firmware identico su tutti i dongle, id non cablato).
 Provale da host con **libcoap** `coap-client` — **sempre `-L 17`** (disattiva il `Request-Tag` che Contiki rifiuterebbe con `4.00 Bad Request`) e URL **tra apici** (in zsh le `[...]` sono un glob):
 
 ```bash

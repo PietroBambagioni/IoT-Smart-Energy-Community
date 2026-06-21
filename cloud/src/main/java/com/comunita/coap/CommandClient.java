@@ -15,23 +15,17 @@ import java.io.IOException;
  * battery=giallo, res-source.c). È la metà "client verso gli attuatori" della
  * cloud (l'altra è la metà server su /registry, Fase 2.6).
  *
- * Indirizzo del nodo: convenzione Cooja `<prefix>20N:N:N:N` (es. nodo 2 →
- * fd00::202:2:2:2). La cloud conosce gli id logici e usa questa convenzione per i
- * comandi; il nodo, per la negoziazione P2P, usa invece la neighbor table reale
- * (peer_global_from_nbr). Il prefisso è configurabile (coap.node_prefix) per
- * gestire la collisione di prefisso fd00::/64 → fd11::/64 (vedi guida 2.7).
+ * Indirizzo del nodo: l'**indirizzo IPv6 reale** appreso dalla registrazione CoAP
+ * (NodeAddressRegistry, source address del POST /registry) — passato dal Dispatcher.
+ * Portabile sui dongle nRF52840 (niente convenzione Cooja `fd00::20N`, che valeva
+ * solo in simulazione). Il nodo, per la negoziazione P2P, usa la propria neighbor
+ * table reale (peer_global_from_nbr): i due lati sono indipendenti.
  */
 public final class CommandClient {
 
-    private final String nodePrefix; // es. "fd00::"
-
-    public CommandClient(String nodePrefix) {
-        this.nodePrefix = nodePrefix;
-    }
-
-    /** PUT /source su un nodo. Ritorna true se la risposta CoAP è di successo. */
-    public boolean putSource(int node, String source) {
-        String uri = "coap://[" + nodeAddr(node) + "]/source";
+    /** PUT /source su un nodo al suo indirizzo IPv6 reale. true se successo. */
+    public boolean putSource(String ipv6, String source) {
+        String uri = "coap://[" + ipv6 + "]/source";
         CoapClient client = new CoapClient(uri);
         try {
             CoapResponse r = client.put("source=" + source,
@@ -46,10 +40,5 @@ public final class CommandClient {
         } finally {
             client.shutdown();
         }
-    }
-
-    /** Indirizzo IPv6 del nodo: <prefix>20N:N:N:N (IID Cooja). */
-    private String nodeAddr(int id) {
-        return String.format("%s20%x:%x:%x:%x", nodePrefix, id, id, id, id);
     }
 }

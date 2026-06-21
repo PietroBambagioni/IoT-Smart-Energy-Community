@@ -2,6 +2,7 @@ package com.comunita;
 
 import com.comunita.cli.Cli;
 import com.comunita.coap.CommandClient;
+import com.comunita.coap.IdAllocator;
 import com.comunita.coap.NodeAddressRegistry;
 import com.comunita.coap.RegistryResource;
 import com.comunita.control.ControlLogic;
@@ -59,19 +60,21 @@ public final class App {
         ingest.start();
 
         // Fase 3: directory in-memory id-nodo → indirizzo IPv6 reale, appresa dalla
-        // registrazione CoAP; serve a dire al richiedente l'indirizzo del donatore.
+        // registrazione CoAP; serve a dire al richiedente l'indirizzo del donatore e
+        // per il PUT /source. + allocatore idempotente che assegna l'id ai nodi.
         NodeAddressRegistry addresses = new NodeAddressRegistry();
+        IdAllocator allocator = new IdAllocator();
 
         CoapServer coap = startCoapServer(
                 cfg.str("coap", "bind_address"),
                 cfg.integer("coap", "port"),
-                db, addresses);
+                db, addresses, allocator);
 
         // Fase 3.7: ciclo closed-loop misura→matching→attuazione→persistenza.
         ControlLogic logic = new ControlLogic();
         logic.setPolicy(Policy.valueOf(cfg.str("control", "policy")));
         Dispatcher dispatcher = new Dispatcher(
-                ingest, new CommandClient(cfg.str("coap", "node_prefix")), addresses);
+                ingest, new CommandClient(), addresses);
         ControlLoop loop = new ControlLoop(
                 db, logic, dispatcher, cfg.integer("control", "stale_timeout_s"));
 
@@ -109,7 +112,8 @@ public final class App {
      * i nodi raggiungono /registry. Endpoint esplicito sull'address configurato
      * invece del bind di default su tutte le interfacce. */
     private static CoapServer startCoapServer(String bindAddr, int port, Db db,
-                                              NodeAddressRegistry addresses)
+                                              NodeAddressRegistry addresses,
+                                              IdAllocator allocator)
             throws Exception {
         Configuration coapCfg = Configuration.getStandard();
         CoapEndpoint endpoint = new CoapEndpoint.Builder()
@@ -120,7 +124,7 @@ public final class App {
 
         CoapServer server = new CoapServer(coapCfg);
         server.addEndpoint(endpoint);
-        server.add(new RegistryResource(db, addresses));
+        server.add(new RegistryResource(db, addresses, allocator));
         server.start();
         System.out.printf("CoAP server: /registry su [%s]:%d%n", bindAddr, port);
         return server;

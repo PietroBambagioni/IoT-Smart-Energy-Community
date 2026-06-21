@@ -13,7 +13,7 @@
 > commutabile + invio comandi (status MQTT + `PUT /source`) + persistenza `actuators` + loop schedulato
 > in `App`; CLI picocli e classe ML `model.h` ora fatti e validati offline (parità Python↔C 0/70080); il
 > **nodo reagisce a `community/<id>/status`** (P2P guidato dalla cloud) con **watchdog** di fallback autonomo →
-> **M3 🟡 quasi completa**. Prossimo: **bottone** (override), test runtime
+> **M3 🟡 quasi completa** (+ **id dinamico assegnato dalla cloud, 3.9** ✅ — firmware unico per qualsiasi N, vedi §6bis). Prossimo: **bottone** (override), test runtime
 > in Cooja, build Java su JDK17; poi Fasi 4–5 (stress + adattivi; report/demo). Il codice cloud è spiegato
 > classe per classe in **§10.7**, config/schema in **§10.8–10.9**, il firmware in **§9**.
 
@@ -208,7 +208,7 @@ memoria (filtrare i 4 nodi **prima** del `melt`, altrimenti ~39M righe → OOM).
 Sono "congelati" così le due persone (A/B) lavorano in parallelo contro la stessa interfaccia.
 
 **Topic MQTT:**
-- `community/registry` (nodo→cloud, al boot): registrazione.
+- `community/registry` (nodo→cloud, al boot): registrazione. **Fase 3.9**: l'**id** è assegnato dalla cloud via **CoAP** `POST /registry` (ritornato nella risposta); questo topic MQTT è il **secondo** canale, ri-annuncia l'id già assegnato. Vedi §6bis.
 - `community/<id>/telemetry` (nodo→cloud, periodica): `{node,ts,gen,cons,net,soc,cls,seq}`; `seq` =
   contatore monotòno per nodo → base del **PDR** (packet delivery ratio).
 - `community/price` (cloud→nodi): innesco del burst nello scenario di congestione.
@@ -319,6 +319,92 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 
 ---
 
+## 6bis. Approfondimento — Id dinamico assegnato dalla cloud (Fase 3.9)
+
+> È la modifica architetturale più recente e la più importante per difendere il deploy su
+> **hardware reale** (i 5 dongle nRF52840 dell'esame). Le decisioni complete — perché le
+> alternative sono scartate, i 3 default, il finding sulla finestra dati — sono in
+> **`docs/design_id_dinamico.md`**; qui c'è la spiegazione discorsiva.
+
+### Il problema: perché il vecchio mapping si rompe su hardware
+Ogni nodo ha bisogno di un **id logico** (1..N) che decide **due cose**: il **topic MQTT**
+(`community/<id>/...`, `client_id=prosumer-<id>`) e la **serie dati** Ausgrid che replica
+(`idx = (id-1) % N_NODES` su `node_data.h`). Il firmware originale ricavava l'id dall'**id
+hardware**: `idx = (node_id-1) % N_NODES`.
+
+- In **Cooja** `node_id` è 1,2,3… assegnato dal simulatore → funziona.
+- Sui **dongle nRF52840** `node_id` è un `uint16` derivato dagli **ultimi 2 byte del
+  link-layer address**, che viene dal `FICR->DEVICEID` di fabbrica (`arch/cpu/nrf/sys/
+  linkaddr-arch.c`) → valori **arbitrari per chip**. Quindi `node_id % N_NODES` schiaccia
+  numeri arbitrari in N secchielli: con 5 dongle la probabilità che cadano tutti distinti è
+  `5!/5^5 ≈ 3.8%` → **~96% di collisione**. Due dongle col medesimo id → stesso `client_id`
+  MQTT → il broker ne **espelle** uno (i client_id devono essere unici) → loop di
+  disconnessione/riconnessione, il **flapping** osservato a runtime (un 5° mote ricadeva su
+  nodo 2 → due `prosumer-2` che si sloggavano a vicenda).
+
+> Il MAC/EUI-64 *è* unico per chip, ma `node_id` ne usa solo 16 bit e il `% N_NODES` annulla
+> comunque l'unicità. Il problema non è "due MAC uguali": è che il mapping non è né
+> deterministico né controllabile.
+
+### La decisione (e il vincolo che la forza)
+Vincolo: **un firmware identico su tutti i dongle**, scalabile a qualsiasi N (4, 5, 9…).
+Questo esclude un binario-per-nodo (`-DMY_NODE=k`), il `NODE_ID` scritto in flash e la tabella
+`EUI-64→id` dentro il firmware. L'unica via è **l'id assegnato dalla cloud alla registrazione**
+— che è anche *registrazione dinamica vera*, in linea col bando.
+
+**Disaccoppiamento chiave**: separiamo `N_NODES` (quante **serie dati** sono embeddate — livello
+dati) dall'**id logico** (identità a runtime, dalla cloud). Lo stesso binario contiene tutte le
+serie; ogni nodo ne sceglie una con `idx=(id-1)%N_NODES`, dove il `% N_NODES` resta come
+**guardia anti out-of-bounds** (se i nodi superano le serie, riusa invece di leggere fuori array).
+
+### Il flusso
+```
+boot → linkaddr (EUI-64, c'è da subito) → attende RPL (have_connectivity)
+     → POST /registry (CoAP CON) alla cloud
+     → la cloud ASSEGNA l'id (idempotente per chip) e lo RITORNA nella risposta 2.01
+     → il nodo: node_num=id ; idx ; topic ; SOLO ORA connette MQTT
+     → MQTT: publish_registry (secondo canale) + subscribe community/<id>/status
+```
+L'id vive in **RAM** sul nodo: allo spegnimento si perde → al boot si ri-registra e la cloud
+(idempotente) gli **ridà lo stesso id**. Niente flash sul nodo.
+
+### Lato cloud (3 classi)
+- **`coap/IdAllocator`** — allocatore idempotente `IID→id`:
+  `byKey.computeIfAbsent(iid, k -> next.getAndIncrement())`. `computeIfAbsent` su
+  `ConcurrentHashMap` è **atomico** e `getAndIncrement()` su `AtomicInteger` pure → **race-safe
+  in una riga** (due `POST /registry` simultanei non producono id doppi). Chiave = **IID**
+  (ultimi 64 bit dell'indirizzo IPv6 = EUI-64, stabile per chip).
+- **`coap/RegistryResource`** — `handlePOST`: assegna l'id dall'IID del *source address*, lo
+  scrive in `Device.node`, fa `upsertDevice`, popola `NodeAddressRegistry` (id→indirizzo reale)
+  e **ritorna l'id** nel body `2.01` (text/plain decimale).
+- **`coap/CommandClient` + `control/Dispatcher`** — il `PUT /source` (LED) ora va all'**indirizzo
+  reale** del nodo (da `NodeAddressRegistry`), non più alla convenzione Cooja `fd00::20N` (che
+  sui dongle non esiste).
+
+### Lato nodo (`prosumer.c`)
+- Boot **riordinato**: `node_num=0` (non assegnato); CoAP server su subito; **MQTT solo dopo**
+  l'id. Nuovo stato `STATE_REGISTERING`.
+- `register_process` non è più one-shot ma un **loop**: `POST /registry` con **backoff** finché
+  non arriva l'id (silenzio+retry — senza id il nodo non ha nulla da pubblicare, quindi **tace**),
+  poi `adopt_identity()` (setta `node_num`/`idx`/topic) e sblocca il main per MQTT.
+- **Ri-registrazione** ogni `RE_REGISTER_SLOTS` slot di silenzio della cloud: l'id vive nella RAM
+  del nodo, ma se è la *cloud* a riavviarsi perde la mappa id→indirizzo → il re-POST la rinfresca
+  (stesso id, idempotente).
+
+### Contratto §4.1 evoluto
+Il `POST /registry` non porta più un `node` significativo in *richiesta* (la cloud assegna per
+IID); l'id torna nella **risposta**. La registrazione MQTT su `community/registry` resta come
+**secondo canale** (requisito "entrambi i protocolli"), ora con l'id assegnato.
+
+### Dati: la finestra è il vero collo di bottiglia (decisione aperta)
+Scegliendo le serie è emerso che i 4 Customer attuali (1,3,299,300) sono **tutti richiedenti
+netti**, e la finestra embeddata (2010-07-01→14) è **inverno australiano** → PV bassissimo →
+quasi tutti in deficit *per struttura*. Per una demo di scambio viva serve **spostare la finestra
+all'estate** (o includere "case vuote" come donatori). `node_data.h` **non è ancora rigenerato**:
+si decide prima la finestra.
+
+---
+
 ## 7. Cosa stiamo facendo **adesso**
 
 **Fase 3 — anello cloud + CLI + ML a bordo + reazione del nodo a `status` fatti** (3.1/3.2 con test;
@@ -386,7 +472,7 @@ prima** dell'esame.
 Contiki è a **eventi cooperativi**: ogni `PROCESS` sta fermo finché non riceve un evento. Qui ce ne sono
 tre, dichiarati in `AUTOSTART_PROCESSES`:
 
-- **`prosumer_process`** — il **main**. Al boot: mappa `node_id` Cooja → indice dati (`idx`) e id logico
+- **`prosumer_process`** — il **main**. Al boot (Fase 3.9): **attende l'id dalla cloud** (§6bis) e lo adotta in `idx`/id logico
   (`node_num`), attiva le 4 risorse CoAP (`coap_activate_resource`), accende il LED di default (ROSSO/grid),
   registra il client MQTT. Poi gira la **macchina a stati** (`INIT → NET_OK → CONNECTING → CONNECTED`,
   + `DISCONNECTED`) su un `etimer` da 0,5 s. Appena registrato si **sottoscrive** a `community/<id>/status`
@@ -407,7 +493,7 @@ tre, dichiarati in `AUTOSTART_PROCESSES`:
   `POST /allocate` (CON, `min(deficit,surplus)`), poi si ferma. Lo snapshot **prima** delle richieste
   evita di tenere vivo un puntatore alla tabella attraverso i `COAP_BLOCKING_REQUEST` (che cedono il
   controllo). Bloccante → process separato per non congelare la macchina a stati MQTT.
-- **`register_process`** — invariato: **registrazione CoAP** one-shot al boot, `POST /registry` (CON) a
+- **`register_process`** — Fase 3.9 (**non più one-shot**): **loop** che ottiene l'id dalla cloud — `POST /registry` (CON, con **backoff/retry** finché non arriva l'id e **ri-registrazione** su silenzio della cloud), `adopt_identity()` setta id/idx/topic e sblocca il main; endpoint a
   `coap://[fd00::1]:5683`. Bloccante → process a sé.
 
 ### 9.2 Helper di dati e formattazione
@@ -606,7 +692,7 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 - **`App.java`** — il `main`. In ordine: `Config.load()`; crea `Db` (pool HikariCP); avvia `MqttIngest`
   (`start()` → connette + sub `community/+/telemetry` e `community/registry`); avvia il `CoapServer`
   Californium su `coap.bind_address:port` con `RegistryResource` (`startCoapServer`); poi **cabla la
-  Fase 3.7**: `ControlLogic` (con `setPolicy` da config), `Dispatcher(ingest, new CommandClient(node_prefix))`,
+  Fase 3.7**: `ControlLogic` (con `setPolicy` da config), `Dispatcher(ingest, new CommandClient(), addresses)` (Fase 3.9: indirizzi dal `NodeAddressRegistry`),
   `ControlLoop(db, logic, dispatcher, stale_timeout_s)` e li **schedula** con uno
   `ScheduledExecutorService` ogni `control.loop_period_s` (`scheduleAtFixedRate`). **Avvia la CLI (3.5)**
   su un thread daemon (`Cli.loop` legge stdin, condivide `logic`/`ingest`/`db` vivi). Registra uno
@@ -628,13 +714,17 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
   3.5**: `publishPrice(price)` pubblica `community/price` `{price,ts}` (QoS 1), azionato dalla CLI
   `set-price` e innesco dello scenario 1.
 - **`coap/RegistryResource.java`** (Californium `CoapResource` su path `registry`) — `handlePOST()`
-  deserializza il `Device` e fa `Db.upsertDevice` → risponde `2.01 CREATED` (o `4.00` se il payload è
-  invalido). È il **mirror CoAP** della registrazione MQTT: stessa riga `devices`, upsert idempotente.
-  **Novità flusso cloud-directed**: impara anche l'**indirizzo IPv6 reale** del nodo dal *source address*
-  del POST (`getSourceAddress()`) e lo salva in `NodeAddressRegistry` — portabile (niente convenzione Cooja).
+  deserializza il `Device`, **assegna l'id** dall'IID del *source address* (`IdAllocator`, Fase 3.9), lo
+  scrive in `Device.node`, fa `Db.upsertDevice` → risponde `2.01 CREATED` **con l'id assegnato nel body**
+  (text/plain; o `4.00` se il payload è invalido). È anche il **mirror CoAP** della registrazione MQTT
+  (stessa riga `devices`, upsert idempotente) e impara l'**indirizzo IPv6 reale** del nodo dal source
+  address (`getSourceAddress()`) salvandolo in `NodeAddressRegistry` — portabile (niente convenzione Cooja).
 - **`coap/NodeAddressRegistry.java`** — directory in-memory `id-nodo → indirizzo IPv6` (`ConcurrentHashMap`),
   scritta dal thread CoAP e letta dal control loop. È il ponte che permette alla cloud di dire al richiedente
-  l'indirizzo *vero* del donatore in `community/<id>/status`.
+  l'indirizzo *vero* del donatore in `community/<id>/status` **e di mandare il `PUT /source` all'indirizzo reale** (3.9).
+- **`coap/IdAllocator.java`** (Fase 3.9) — allocatore idempotente `IID→id`
+  (`computeIfAbsent`+`AtomicInteger`, race-safe in una riga): assegna l'id logico ai nodi alla registrazione
+  CoAP, idempotente per chip (riavvio del nodo → stesso id). Vedi §6bis.
 
 **Control logic (Fase 3 — il cuore)**
 - **`control/ControlLogic.java`** — la logica **pura** (nessun I/O), testabile:
@@ -649,12 +739,12 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
   - `setPolicy()/policy()`: la policy corrente (default `FAIRNESS`), il punto che la CLI (3.5) azionerà.
   - inner class `Donor`: holder **mutabile** del surplus residuo mentre si esauriscono i kWh di un donatore.
 - **`control/Policy.java`** — enum `FAIRNESS | RECIPROCITY | SOC` (vedi §10.4; RECIPROCITY placeholder).
-- **`coap/CommandClient.java`** (Californium `CoapClient`) — `putSource(node, source)` fa `PUT /source`
-  (CON, body `source=<…>`, content-format text) verso `coap://[<node_prefix>20N:N:N:N]/source` → **LED**;
-  ritorna `true` se la risposta è di successo; gestisce timeout/eccezioni ritornando `false`. `nodeAddr(id)`
-  costruisce l'indirizzo del nodo da `coap.node_prefix` + IID (convenzione Cooja, configurabile per la
-  collisione di prefisso). *Nota:* la **cloud** conosce gli id e usa questa convenzione per i comandi; il
-  **nodo**, per la negoziazione P2P, usa invece la *neighbor table* reale (§9.5), del tutto indipendente.
+- **`coap/CommandClient.java`** (Californium `CoapClient`) — `putSource(ipv6, source)` fa `PUT /source`
+  (CON, body `source=<…>`, content-format text) verso `coap://[<ipv6>]/source` → **LED**; ritorna `true`
+  se la risposta è di successo, gestisce timeout/eccezioni con `false`. **Fase 3.9**: l'indirizzo è quello
+  **reale** del nodo (dal `NodeAddressRegistry`, risolto dal `Dispatcher`), non più la convenzione Cooja
+  `fd00::20N` — così funziona anche sui dongle nRF52840. Il **nodo**, per la negoziazione P2P, usa invece
+  la *neighbor table* reale (§9.5), del tutto indipendente.
 - **`control/Dispatcher.java`** — orchestrazione I/O: per ogni `Allocation` risolve l'indirizzo del donatore
   via `NodeAddressRegistry.get(from)` e chiama `MqttIngest.publishStatus(to, from, addr, amount)` (istruzione
   di scambio; se l'indirizzo è ignoto logga e il nodo userà il fallback); per ogni `SourceCommand` chiama
@@ -693,8 +783,8 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
   viene rifiutato, né `fd00::1` che è l'indirizzo lato-tun per il mote), `client_id`, e i `topics`
   (`registry`, `telemetry` con wildcard `+`, `price`).
 - **`coap`** — `bind_address` (`fd00::1`, l'indirizzo lato-tun su cui il `CoapServer` ascolta `/registry`,
-  raggiungibile dai nodi), `port` (5683), `registry_path`, e **`node_prefix`** (`fd00::`, per costruire
-  l'indirizzo dei nodi nei comandi `PUT /source`; si mette `fd11::` in caso di collisione di prefisso).
+  raggiungibile dai nodi), `port` (5683), `registry_path`, e **`node_prefix`** (`fd00::`, **ora legacy/inutilizzato**
+  dalla Fase 3.9: il `PUT /source` usa l'indirizzo **reale** del nodo dal `NodeAddressRegistry`, non più una convenzione).
 - **`db`** — `jdbc_url`, `user`, `password`, `pool_size` (HikariCP).
 - **`control`** — `policy` (`FAIRNESS|RECIPROCITY|SOC`, letta in `App` con `Policy.valueOf`),
   `loop_period_s` (cadenza del `ControlLoop`), `stale_timeout_s` (finestra oltre la quale un nodo è

@@ -88,6 +88,13 @@
  * rinegozia da solo. Da tarare > (control.loop_period_s / SLOT_INTERVAL). */
 #define WATCHDOG_SLOTS          4
 
+/* Fase 3 (id dinamico) — registrazione CoAP: backoff tra i retry quando la cloud
+ * non risponde (silenzio+retry finché non arriva l'id) e cadenza di
+ * ri-registrazione quando la cloud tace (refresh dell'indirizzo lato cloud dopo un
+ * suo riavvio: l'id vive nella RAM del nodo, che non si ri-registra da solo). */
+#define REGISTER_BACKOFF        (CLOCK_SECOND * 3)
+#define RE_REGISTER_SLOTS       30
+
 /*---------------------------------------------------------------------------*/
 /* Stati del client MQTT (come nel lab Vallati). Variabili di stato globali:
  * Contiki non garantisce la consistenza delle locali tra context switch. */
@@ -97,6 +104,7 @@ static uint8_t state;
 #define STATE_CONNECTING    2   /* connessione al broker in corso */
 #define STATE_CONNECTED     3   /* connesso: pubblica telemetria */
 #define STATE_DISCONNECTED  4   /* disconnesso dal broker → riprova */
+#define STATE_REGISTERING   5   /* in attesa dell'id dalla cloud (POST /registry) */
 
 static struct mqtt_connection conn;
 static const char *broker_ip = MQTT_BROKER_IP_ADDR;
@@ -111,7 +119,7 @@ static struct etimer periodic_timer;   /* tick macchina a stati */
 static struct etimer pub_timer;        /* cadenza telemetria (SLOT_INTERVAL) */
 
 static unsigned idx;        /* indice nei dati: 0..N_NODES-1 */
-static unsigned node_num;   /* id logico del nodo: 1..N (== idx+1) */
+static unsigned node_num;   /* id logico assegnato dalla cloud: 1..N (0 = non assegnato) */
 static unsigned slot;       /* slot temporale corrente nei dati */
 static unsigned seq;        /* contatore monotòno per nodo → base del PDR */
 static int last_net_wh;     /* net dell'ultima telemetria (Wh) → innesco negoziazione */
@@ -137,6 +145,11 @@ static char g_target_addr[CONFIG_IP_ADDR_STR_LEN]; /* indirizzo IPv6 di Y (dalla
 static bool g_have_target;               /* true: negozia verso g_target_addr; false: autonoma */
 static int g_status_amount_wh;           /* quantità richiesta dalla cloud (Wh) */
 static int slots_since_status;           /* slot dall'ultimo comando cloud → watchdog */
+
+/* Fase 3 (id dinamico) — id assegnato dalla cloud su POST /registry. node_num resta
+ * 0 finché non arriva; l'id vive in RAM (al riavvio si ri-registra → stesso id). */
+static int g_assigned_id;                /* id ricevuto nella risposta al POST /registry */
+static bool g_register_ok;               /* la POST /registry ha avuto risposta con id valido */
 
 PROCESS(prosumer_process, "Prosumer node (data + MQTT)");
 PROCESS(negotiate_process, "Prosumer CoAP negotiation");
@@ -313,6 +326,22 @@ build_registry_json(char *buf, int len)
                   node_num, CAP_KWP_STR);
 }
 /*---------------------------------------------------------------------------*/
+/* Fase 3 (id dinamico) — adotta l'id assegnato dalla cloud: configura id logico,
+ * indice della serie dati e i topic. Chiamata da register_process alla prima
+ * risposta valida (idx con guardia % N_NODES: anti out-of-bounds se i nodi
+ * superano le serie embeddate). */
+static void
+adopt_identity(int id)
+{
+  node_num = (unsigned)id;
+  idx = ((unsigned)id - 1u) % N_NODES;
+  snprintf(client_id, BUFFER_SIZE, "prosumer-%u", node_num);
+  snprintf(pub_topic, BUFFER_SIZE, "community/%u/telemetry", node_num);
+  snprintf(status_topic, BUFFER_SIZE, "community/%u/status", node_num);
+  printf("ID assegnato dalla cloud: node=%u -> idx=%u (N_NODES=%u, N_SLOTS=%u)\n",
+         node_num, idx, (unsigned)N_NODES, (unsigned)N_SLOTS);
+}
+/*---------------------------------------------------------------------------*/
 /* Observe /surplus (Fase 2.7): notifica gli observer solo se il surplus dello
  * slot corrente varia oltre soglia rispetto all'ultimo notificato (push-on-delta,
  * indipendente da MQTT). res_surplus.trigger() richiama res_event_handler. */
@@ -389,12 +418,25 @@ client_allocate_handler(coap_message_t *response)
 static void
 client_register_handler(coap_message_t *response)
 {
+  const uint8_t *chunk;
+  int len, i, v;
+  g_register_ok = false;
   if(response == NULL) {
     printf("CoAP register: POST /registry -> timeout (cloud non raggiungibile)\n");
     return;
   }
-  printf("CoAP register: POST /registry -> %u.%02u\n",
-         response->code >> 5, response->code & 0x1f);
+  /* La cloud ritorna l'id assegnato come decimale nel body (text/plain). */
+  len = coap_get_payload(response, &chunk);
+  v = 0;
+  for(i = 0; i < len && chunk[i] >= '0' && chunk[i] <= '9'; i++) {
+    v = v * 10 + (chunk[i] - '0');
+  }
+  if(v > 0) {
+    g_assigned_id = v;
+    g_register_ok = true;
+  }
+  printf("CoAP register: POST /registry -> %u.%02u id=%d\n",
+         response->code >> 5, response->code & 0x1f, v);
 }
 /*---------------------------------------------------------------------------*/
 /* Fase 2.3 (fix neighbor table RPL) — costruisce l'endpoint CoAP GLOBALE di un
@@ -489,7 +531,7 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
     /* Fase 3 — comando della cloud su community/<id>/status: il nodo è
      * esecutore-client e contatta il donatore indicato (GET /surplus + POST
      * /allocate). Reagisce solo al PROPRIO topic di status. */
-    mqtt_message_t *msg = (mqtt_message_t *)data;
+    struct mqtt_message *msg = (struct mqtt_message *)data;
     if(msg != NULL && strcmp(msg->topic, status_topic) == 0) {
       slots_since_status = 0;   /* la cloud è viva → resetta il watchdog */
       if(parse_status((const char *)msg->payload_chunk, (int)msg->payload_length)
@@ -519,34 +561,22 @@ PROCESS_THREAD(prosumer_process, ev, data)
 {
   PROCESS_BEGIN();
 
-  /* Mappa il node_id Cooja (1..) sull'indice dati 0..N_NODES-1 e sull'id logico. */
-  idx = (node_id - 1) % N_NODES;
-  node_num = idx + 1;
   slot = 0;
   seq = 0;
+  node_num = 0;   /* id non ancora assegnato: lo dà la cloud (POST /registry) */
 
-  snprintf(client_id, BUFFER_SIZE, "prosumer-%u", node_num);
-  snprintf(pub_topic, BUFFER_SIZE, "community/%u/telemetry", node_num);
-  snprintf(status_topic, BUFFER_SIZE, "community/%u/status", node_num);
-
-  printf("avvio: node_id=%u -> idx=%u node=%u (N_NODES=%u, N_SLOTS=%u)\n",
-         (unsigned)node_id, idx, node_num, (unsigned)N_NODES, (unsigned)N_SLOTS);
-  printf("MQTT: client_id=%s topic=%s broker=[%s]:%u\n",
-         client_id, pub_topic, broker_ip, DEFAULT_BROKER_PORT);
-
-  /* Fase 2: attiva il server CoAP (risorse §4.2). */
+  /* Fase 2: attiva il server CoAP (risorse §4.2). Le risorse leggono idx (0 di
+   * default) finché non arriva l'id; nessuno le interroga prima della registrazione. */
   coap_activate_resource(&res_surplus, "surplus");
   coap_activate_resource(&res_soc, "soc");
   coap_activate_resource(&res_allocate, "allocate");
   coap_activate_resource(&res_source, "source");
   leds_set(LEDS_RED);   /* sorgente di default: grid */
   printf("CoAP: server attivo (/surplus /soc /allocate /source)\n");
+  printf("avvio: in attesa dell'id dalla cloud (N_NODES=%u, N_SLOTS=%u)\n",
+         (unsigned)N_NODES, (unsigned)N_SLOTS);
 
-  /* Registrazione del client presso il modulo MQTT. */
-  mqtt_register(&conn, &prosumer_process, client_id, mqtt_event,
-                MAX_TCP_SEGMENT_SIZE);
   state = STATE_INIT;
-
   etimer_set(&periodic_timer, STATE_MACHINE_PERIODIC);
 
   while(1) {
@@ -557,6 +587,26 @@ PROCESS_THREAD(prosumer_process, ev, data)
 
       if(state == STATE_INIT) {
         if(have_connectivity()) {
+          if(node_num == 0) {
+            /* Fase 3 (id dinamico): prima l'id dalla cloud (CoAP), POI MQTT. Il nodo
+             * resta in silenzio finché register_process non glielo assegna. */
+            printf("rete pronta: chiedo l'id alla cloud (%s)\n", COAP_CLOUD_EP);
+            process_poll(&register_process);
+            state = STATE_REGISTERING;
+          } else {
+            state = STATE_NET_OK;   /* reconnect: id già in RAM, salta la registrazione */
+          }
+        }
+      }
+
+      if(state == STATE_REGISTERING) {
+        /* register_process adotta l'identità e ci sveglia: quando node_num è
+         * assegnato, registra il client MQTT (una volta) e procedi a connetterti. */
+        if(node_num != 0) {
+          mqtt_register(&conn, &prosumer_process, client_id, mqtt_event,
+                        MAX_TCP_SEGMENT_SIZE);
+          printf("MQTT: client_id=%s topic=%s broker=[%s]:%u\n",
+                 client_id, pub_topic, broker_ip, DEFAULT_BROKER_PORT);
           state = STATE_NET_OK;
         }
       }
@@ -571,13 +621,10 @@ PROCESS_THREAD(prosumer_process, ev, data)
       }
 
       if(state == STATE_CONNECTED) {
-        /* Registrazione dinamica una sola volta, appena pronti: MQTT (2.4) +
-         * mirror CoAP POST /registry verso la cloud (2.5). */
+        /* Registrazione MQTT — secondo canale (requisito "entrambi i protocolli"):
+         * l'id è già stato assegnato via CoAP prima di MQTT. Una volta sola. */
         if(!registered && mqtt_ready(&conn)) {
           publish_registry();
-          if(registered) {
-            process_poll(&register_process);
-          }
         }
         /* Fase 3: sottoscrizione (una volta) al canale di comando della cloud. */
         if(registered && !subscribed && mqtt_ready(&conn)) {
@@ -602,6 +649,13 @@ PROCESS_THREAD(prosumer_process, ev, data)
               g_have_target = false;   /* modalità autonoma (neighbor table) */
               negotiating = true;
               process_poll(&negotiate_process);
+            }
+            /* Ri-registrazione se la cloud tace a lungo: l'id vive nella RAM del nodo,
+             * ma la cloud al riavvio perde la mappa id→indirizzo → re-POST /registry
+             * la rinfresca (stesso id, idempotente). */
+            if((slots_since_status % RE_REGISTER_SLOTS) == 0) {
+              printf("re-registrazione: cloud silente da %d slot\n", slots_since_status);
+              process_poll(&register_process);
             }
           } else {
             printf("MQTT: non pronto, telemetria rimandata (slot=%u)\n", slot);
@@ -741,22 +795,42 @@ PROCESS_THREAD(register_process, ev, data)
   static coap_message_t request[1];
   static char body[APP_BUFFER_SIZE];
   static int blen;
+  static struct etimer backoff;
 
   PROCESS_BEGIN();
 
-  PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_POLL);
+  while(1) {
+    PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_POLL);
 
-  if(coap_endpoint_parse(COAP_CLOUD_EP, strlen(COAP_CLOUD_EP), &cloud_ep) == 0) {
-    printf("CoAP register: endpoint cloud non valido (%s)\n", COAP_CLOUD_EP);
-    PROCESS_EXIT();
+    if(coap_endpoint_parse(COAP_CLOUD_EP, strlen(COAP_CLOUD_EP), &cloud_ep) == 0) {
+      printf("CoAP register: endpoint cloud non valido (%s)\n", COAP_CLOUD_EP);
+      continue;
+    }
+
+    /* Silenzio + retry finché non arriva l'id (o, se già assegnato, è un refresh
+     * dell'indirizzo lato cloud). Process separato: i COAP_BLOCKING_REQUEST cedono
+     * il controllo, ma bloccano solo questo protothread, non la macchina a stati. */
+    while(1) {
+      blen = build_registry_json(body, sizeof(body));
+      coap_init_message(request, COAP_TYPE_CON, COAP_POST, 0);
+      coap_set_header_uri_path(request, "/registry");
+      coap_set_payload(request, (uint8_t *)body, blen);
+      printf("CoAP register: POST %s/registry  %s\n", COAP_CLOUD_EP, body);
+      COAP_BLOCKING_REQUEST(&cloud_ep, request, client_register_handler);
+
+      if(g_register_ok) {
+        if(node_num == 0) {
+          /* Primo assegnamento: adotta l'identità e sblocca il main per MQTT. */
+          adopt_identity(g_assigned_id);
+          process_poll(&prosumer_process);
+        }
+        break;   /* id ottenuto/confermato: torna in attesa di un nuovo poll */
+      }
+      /* Cloud non raggiungibile: backoff e riprova (il nodo resta in silenzio). */
+      etimer_set(&backoff, REGISTER_BACKOFF);
+      PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_TIMER && data == &backoff);
+    }
   }
-
-  blen = build_registry_json(body, sizeof(body));
-  coap_init_message(request, COAP_TYPE_CON, COAP_POST, 0);
-  coap_set_header_uri_path(request, "/registry");
-  coap_set_payload(request, (uint8_t *)body, blen);
-  printf("CoAP register: POST %s/registry  %s\n", COAP_CLOUD_EP, body);
-  COAP_BLOCKING_REQUEST(&cloud_ep, request, client_register_handler);
 
   PROCESS_END();
 }

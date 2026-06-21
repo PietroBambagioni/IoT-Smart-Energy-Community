@@ -48,9 +48,16 @@ public final class Dispatcher {
                 System.err.printf("status node=%d fallito: %s%n", a.to(), e.getMessage());
             }
         }
-        // 2) Attuazione sorgente/LED su ogni nodo comandato.
+        // 2) Attuazione sorgente/LED su ogni nodo comandato, al suo indirizzo IPv6
+        //    reale (appreso dalla registrazione CoAP). Se ignoto: skip + log.
         for (SourceCommand s : sources) {
-            coap.putSource(s.node(), s.source());
+            String addr = addresses.get(s.node());
+            if (addr == null) {
+                System.err.printf("PUT /source node=%d: indirizzo sconosciuto "
+                        + "(registrazione CoAP non ricevuta) -> skip%n", s.node());
+                continue;
+            }
+            coap.putSource(addr, s.source());
         }
     }
 }
