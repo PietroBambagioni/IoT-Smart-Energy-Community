@@ -7,12 +7,14 @@
 >
 > Aggiornato al **2026-06-21**. Stato: **Fase 1 completa ✅ (M1 raggiunta)** — telemetria reale
 > nodo→MQTT→cloud→MySQL→Grafana; **Fase 2 completa ✅ (codice + build OK)** — CoAP server+client
-> sul nodo, registrazione dinamica MQTT+CoAP → `devices`, `/surplus` Observable (Observe validato a
-> runtime con `coap-client -L 17`); **Fase 3 — anello cloud closed-loop ✅ (codice + build OK)**:
-> matching greedy + policy commutabile + invio comandi (status MQTT + `PUT /source`) + persistenza
-> `actuators` + loop schedulato in `App` → **M3 🟡 parziale**. Prossimo: CLI (3.5), ML a bordo (3.6),
-> reazione del nodo a `community/<id>/status` + bottone, test runtime; poi Fasi 4–5 (stress + adattivi;
-> report/demo). Il codice cloud è spiegato classe per classe in **§10.7**, config/schema in **§10.8–10.9**.
+> sul nodo (negoziazione 2.3 ora con **neighbor table RPL**, portabile su nRF52840), registrazione
+> dinamica MQTT+CoAP → `devices`, `/surplus` Observable (validato a runtime con `coap-client -L 17`);
+> **Fase 3 — anello cloud closed-loop + CLI (3.5) + ML a bordo (3.6) ✅**: matching greedy + policy
+> commutabile + invio comandi (status MQTT + `PUT /source`) + persistenza `actuators` + loop schedulato
+> in `App`; CLI picocli e classe ML `model.h` ora fatti e validati offline (parità Python↔C 0/70080) →
+> **M3 🟡 quasi completa**. Prossimo: reazione del nodo a `community/<id>/status` + bottone, test runtime
+> in Cooja, build Java su JDK17; poi Fasi 4–5 (stress + adattivi; report/demo). Il codice cloud è spiegato
+> classe per classe in **§10.7**, config/schema in **§10.8–10.9**, il firmware in **§9**.
 
 ---
 
@@ -22,9 +24,9 @@
 3. Teoria — i mattoni (Contiki/Cooja, rete, MQTT, CoAP, encoding, ML, cloud)
 4. Il dataset Ausgrid
 5. I contratti condivisi (§4)
-6. Cosa abbiamo **fatto** (Fasi 1.1–1.6)
-7. Cosa stiamo facendo **adesso** (1.7 + avvio Fase 2)
-8. Cosa **faremo** (Fasi 2–5)
+6. Cosa abbiamo **fatto** (Fasi 1–2 complete; Fase 3 cloud + CLI + ML a bordo)
+7. Cosa stiamo facendo **adesso** (chiusura M3)
+8. Cosa **faremo** (Fasi 4–5)
 9. Approfondimento: `prosumer.c` funzione per funzione
 10. La Cloud App (Fase 3): comportamento, codice classe-per-classe, `config.yaml`, `schema.sql`
 11. Le decisioni chiave (e il perché)
@@ -262,10 +264,12 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
   battery=giallo → **primo uso del LED**). *Teoria:* CoAP server in stile **Lab 7 (Righetti)** —
   `RESOURCE(...)` + handler con `coap_set_payload`; l'affidabilità CON è gestita dal core CoAP.
   `prosumer-app.h` separa lo **stato del nodo** (in `prosumer.c`) dalle **risorse**.
-- **2.3 — Client CoAP** ✅ (build OK). Quando il nodo si prevede in deficit, un secondo process
-  `negotiate_process` interroga i vicini (`GET /surplus`, CON) e al primo donatore con surplus>0 fa
-  `POST /allocate` (CON, `min(deficit,surplus)`). È la metà "client" del requisito *CoAP server **e**
-  client*. L'endpoint del vicino è costruito dal prefisso /64 locale + IID Cooja (`build_peer_ep`).
+- **2.3 — Client CoAP** ✅ (build OK; **fix neighbor table RPL**). Quando il nodo si prevede in deficit, un
+  secondo process `negotiate_process` interroga i vicini (`GET /surplus`, CON) e al primo donatore con
+  surplus>0 fa `POST /allocate` (CON, `min(deficit,surplus)`). È la metà "client" del requisito *CoAP
+  server **e** client*. L'indirizzo del vicino non è più indovinato con l'IID Cooja: si **itera la
+  neighbor table** IPv6/RPL e si ricostruisce l'indirizzo globale dal prefisso /64 locale + IID del vicino
+  (`peer_global_from_nbr`) → **portabile su nRF52840** (vedi §9.1/§9.5).
 - **2.4–2.5 — Registrazione dinamica su entrambi i protocolli** ✅ (build OK). Al boot il nodo si
   annuncia sia su `community/registry` (**MQTT**, `publish_registry`) sia con `POST /registry`
   (**CoAP**, `register_process` → `coap://[fd00::1]:5683` della cloud). Stesso payload §4.1 condiviso
@@ -300,22 +304,32 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 - **3.7 — Loop end-to-end** ✅ (build). `control/ControlLoop` (Runnable) chiude l'anello
   read→match→decide→dispatch→persist; schedulato in `App` (`ScheduledExecutorService`, ogni
   `control.loop_period_s`). *Teoria:* è il **closed-loop** del bando (§10.1). `mvn package` → 9/9 test + jar.
+- **2.3 (fix) + 3.5 + 3.6 — neighbor table RPL, CLI, ML a bordo** ✅ (validati offline; build Java + runtime
+  Cooja da spuntare). **(2.3)** `negotiate_process` ora itera la *neighbor table* IPv6/RPL e ricostruisce
+  l'indirizzo globale del vicino (prefisso /64 locale + IID, `peer_global_from_nbr`) → **portabile nRF52840**,
+  niente più IID Cooja hardcoded. **(3.6)** `ml/train.ipynb` (Colab) + `ml/export_model.py` addestrano un
+  albero `max_depth=4` (feature `lag1/lag48/roll6/hour`, split temporale) → `model.h`; `prosumer.c` mette in
+  telemetria `cls = ml_class_next()` (decisione sul nodo). Parità Python↔C **0/70080**, feature di bordo
+  **0 mismatch su 2688 slot**; albero 0.818 vs baseline 0.797. **(3.5)** `cli/Cli.java` (picocli):
+  `set-policy`/`set-price`/`status` su stdin nel processo cloud, effetto live. Guida runtime:
+  `docs/guida_test_2.3_3.5_3.6.md`.
 
 ---
 
 ## 7. Cosa stiamo facendo **adesso**
 
-**Fase 3 — anello cloud chiuso lato codice/build** (3.1 e 3.2 con test, 3.3/3.4/3.7 build OK). Restano,
-per chiudere **M3**:
-1. **CLI (3.5)** — `set-policy` / `set-price` / `status` (picocli): rende governabile il loop a runtime.
-2. **ML a bordo (3.6)** — `model.h` dal notebook Colab; la `cls` in telemetria diventa l'output del modello.
-3. **Lato nodo** — `prosumer.c` deve **reagire** a `community/<id>/status` (oggi ignora `MQTT_EVENT_PUBLISH`):
-   è la modifica firmware che fa partire il P2P su istruzione della cloud (il `PUT /source`→LED funziona già).
-4. **Bottone** — override/islanding sul nodo.
-5. **Test runtime** end-to-end in Cooja: LED che cambiano, righe in `actuators`, negoziazione fra 2 nodi.
+**Fase 3 — anello cloud + CLI + ML a bordo fatti** (3.1/3.2 con test; 3.3/3.4/3.7 build OK; **3.5 CLI e
+3.6 ML a bordo ✅**, validati offline). Restano, per chiudere **M3**:
+1. **Lato nodo** — `prosumer.c` deve **reagire** a `community/<id>/status` (oggi ignora `MQTT_EVENT_PUBLISH`):
+   è la modifica firmware che fa partire il P2P *su istruzione della cloud* (il trigger autonomo 2.3 e il
+   `PUT /source`→LED funzionano già). Scelto come **task separato**.
+2. **Bottone** — override/islanding sul nodo.
+3. **Build Java** — `mvn package` su **JDK 17** (la sandbox di sviluppo ha solo un JRE 11, niente Maven).
+4. **Test runtime** end-to-end in Cooja: negoziazione 2.3 fra 2+ nodi, `cls` dal modello, LED che cambiano,
+   righe in `actuators`.
 
-Residui minori di prima: (a) test runtime di Fase 2 (negoziazione 2.3, `devices` 2.6); (b) committare
-l'export `grafana/dashboard.json` (coda di M1).
+Residui minori di prima: (a) test runtime di Fase 2 (`devices` 2.6); (b) committare l'export
+`grafana/dashboard.json` (coda di M1).
 
 ---
 
@@ -330,17 +344,18 @@ MQTT) popola la tabella `devices` con upsert idempotente. `/surplus` è **Observ
 validato a runtime). *Requisiti chiusi:* CoAP server+client, registrazione dinamica su entrambi i
 protocolli, primo uso del **LED**. *Residui:* test runtime negoziazione (2.3) e `devices` (2.6).
 
-### Fase 3 — Control logic closed-loop + CLI + ML a bordo → **M3 🟡 parziale**
-**Anello cloud ✅ (codice + build OK)** — dettaglio in §6 (3.1–3.4, 3.7) e nel codice in §10.7. La cloud
+### Fase 3 — Control logic closed-loop + CLI + ML a bordo → **M3 🟡 quasi completa**
+**Anello cloud + CLI + ML a bordo ✅** — dettaglio in §6 e nel codice in §9/§10.7. La cloud
 (`ControlLogic`) partiziona donatori/richiedenti e calcola gli abbinamenti (`min(surplus,deficit)`,
 greedy multi-donatore) con la **policy** corrente (FAIRNESS/SOC); `Dispatcher` invia i comandi agli
 attuatori (`community/<id>/status` + `PUT /source` → LED), `Db` persiste (`actuators`) e `ControlLoop`
-chiude il giro in un ciclo schedulato in `App`.
-**Ancora da fare (per chiudere M3):** la **CLI** (picocli) per l'input utente (`set-policy`/`set-price`/
-`status`, 3.5); l'**ML a bordo** `model.h` (3.6), dove la **classe** in telemetria diventa l'output del
-modello (decisione sul nodo); la **reazione del nodo** a `community/<id>/status` (modifica `prosumer.c`);
-il **bottone** (override/islanding); il **test runtime** end-to-end (previsione → telemetria → matching →
-attuazione → DB → Grafana, con i LED).
+chiude il giro in un ciclo schedulato in `App`. La **CLI** (`cli/Cli.java`, 3.5) governa policy/prezzo/
+stato a runtime; l'**ML a bordo** (`model.h`, 3.6) rende la `cls` in telemetria l'output del modello
+(decisione sul nodo), con parità Python↔C verificata (0/70080).
+**Ancora da fare (per chiudere M3):** la **reazione del nodo** a `community/<id>/status` (modifica
+`prosumer.c`, task separato); il **bottone** (override/islanding); la **build Java** (`mvn package`,
+JDK17) e il **test runtime** end-to-end (previsione → telemetria → matching → attuazione → DB → Grafana,
+con i LED).
 
 ### Fase 4 — Stress test + meccanismi adattivi + Grafana → **M4**
 Due scenari **obbligatori**: **congestione** (alzare il rate/burst sincronizzato al `community/price`) e
@@ -372,25 +387,42 @@ tre, dichiarati in `AUTOSTART_PROCESSES`:
   (`node_num`), attiva le 4 risorse CoAP (`coap_activate_resource`), accende il LED di default (ROSSO/grid),
   registra il client MQTT. Poi gira la **macchina a stati** (`INIT → NET_OK → CONNECTING → CONNECTED`,
   + `DISCONNECTED`) su un `etimer` da 0,5 s. In stato `CONNECTED`, a ogni slot (ogni 2 s di sim):
-  pubblica la telemetria, avanza lo slot, notifica gli observer di `/surplus`, e — **solo oggi** (Fase 2.3,
-  cambierà in Fase 3, vedi §10) — se è in deficit sveglia il negoziatore.
-- **`negotiate_process`** — il **client CoAP di negoziazione**. Dorme su `PROCESS_WAIT_EVENT_UNTIL(POLL)`;
-  quando il main lo sveglia (`process_poll`), itera i vicini `1..N_NODES`, fa `GET /surplus` (CON) e al
-  primo con surplus>0 manda `POST /allocate` (CON, `min(deficit,surplus)`), poi `break`. È bloccante
-  (`COAP_BLOCKING_REQUEST`) → sta in un process separato per non congelare la macchina a stati MQTT.
-- **`register_process`** — la **registrazione CoAP** verso la cloud. One-shot al boot: svegliato da
-  `process_poll`, fa `POST /registry` (CON) a `coap://[fd00::1]:5683`. Anche questo bloccante → process a sé.
+  pubblica la telemetria (con la **classe ML**, §9.2bis), avanza lo slot, notifica gli observer di
+  `/surplus`, e — se è previsto in deficit (`last_net_wh > EPS_WH`) — sveglia il negoziatore. Questo
+  **trigger autonomo** è la scelta corrente (Opzione A): rende il nodo client CoAP in modo autonomo ed è
+  difendibile come fallback P2P; la reazione a `community/<id>/status` (decisa dalla cloud) resta un task
+  separato (§10.2).
+- **`negotiate_process`** — il **client CoAP di negoziazione** (Fase 2.3, **riscritto con la neighbor
+  table RPL**). Dorme su `PROCESS_WAIT_EVENT_UNTIL(POLL)`; quando il main lo sveglia (`process_poll`):
+  (1) fa uno **snapshot** dei vicini scorrendo la *neighbor table* IPv6/RPL (`uip_ds6_nbr_head/next`),
+  saltando il default router (BR/parent) e ricostruendo l'indirizzo globale di ciascuno con
+  `peer_global_from_nbr`; (2) interroga i peer con `GET /surplus` (CON) e al primo con surplus>0 manda
+  `POST /allocate` (CON, `min(deficit,surplus)`), poi si ferma. Lo snapshot **prima** delle richieste
+  evita di tenere vivo un puntatore alla tabella attraverso i `COAP_BLOCKING_REQUEST` (che cedono il
+  controllo). Bloccante → process separato per non congelare la macchina a stati MQTT.
+- **`register_process`** — invariato: **registrazione CoAP** one-shot al boot, `POST /registry` (CON) a
+  `coap://[fd00::1]:5683`. Bloccante → process a sé.
 
 ### 9.2 Helper di dati e formattazione
-- **`classify(net_wh)`** — dato il net in Wh, ritorna la classe a soglia: `< -ε` → `"surplus"`, `> +ε` →
-  `"deficit"`, altrimenti `"neutro"` (ε = `EPS_WH` = 50 Wh). È il **placeholder** che in Fase 3 sarà
-  sostituito dall'output di `model.h` (la decisione ML a bordo).
 - **`fmt_kwh(buf,len,kwh)`** — converte un `float` in kWh nella stringa `"S.mmm"` (3 decimali) con
   **aritmetica intera** (moltiplica per 1000, arrotonda, formatta interi). Serve a **non usare il `printf`
   di float**, non portabile/oneroso sui mote. È la convenzione di encoding di tutti i valori numerici.
 - **`parse_kwh_wh(s,len)`** — l'**inverso** di `fmt_kwh`: da `"S.mmm"` a **Wh interi**. Tollera payload
   non terminati da `\0` (usa `len`), ferma ai 3 decimali, normalizza a millesimi. Usato dal client CoAP
   per leggere il `/surplus` di un vicino.
+
+### 9.2bis La classe ML a bordo (Fase 3.6) — `net_at` + `ml_class_next`
+La vecchia `classify()` a soglia è stata **rimossa**: la classe in telemetria ora è la **previsione del
+modello** (`model.h`, generato da `ml/train.ipynb` / `ml/export_model.py`).
+- **`net_at(s)`** — ritorna il `net` (kWh) di uno slot `s` della serie embeddata (`cons_data[idx][s] −
+  gen_data[idx][s]`), con **wrap ciclico** (`((s % N_SLOTS)+N_SLOTS) % N_SLOTS`) così gli indici negativi
+  dei lag restano validi. È il mattone con cui si calcolano le feature.
+- **`ml_class_next()`** — calcola le **4 feature** del modello per lo slot da prevedere `p = slot+1`:
+  `lag1 = net_at(p−1)`, `lag48 = net_at(p−48)` (stesso slot di ieri), `roll6 = media(net_at(p−1..p−6))`
+  (ultime 3 h), `hour = (p % 48) / 2` (ora del giorno); poi ritorna `class_name(predict_class(lag1,lag48,
+  roll6,hour))` — la cascata di `if/else` portata dall'albero. È **decisione presa sul nodo** (requisito
+  "ML a bordo"). Parità Python↔C e indicizzazione delle feature verificate: **0 mismatch** su 70.080
+  campioni di test + 2.688 slot embeddati (vedi `docs/guida_test_2.3_3.5_3.6.md`).
 
 ### 9.3 API per le risorse CoAP (lo stato del nodo)
 Sono le funzioni che le risorse in `resources/` chiamano via `prosumer-app.h` (lo stato vive qui, le
@@ -409,7 +441,8 @@ risorse sono solo il "canale"):
 - **`have_connectivity()`** — vero se il nodo ha un **indirizzo IPv6 globale preferito** *e* una **default
   route** (cioè la rete RPL/6LoWPAN è salita). Gate prima di ogni operazione MQTT.
 - **`publish_telemetry()`** — costruisce il JSON §4.1 (`node,ts,gen,cons,net,soc,cls,seq`) con `fmt_kwh` e
-  lo pubblica su `community/<id>/telemetry` (QoS 0). Memorizza `last_net_wh` (per l'innesco negoziazione) e
+  lo pubblica su `community/<id>/telemetry` (QoS 0); il campo **`cls` è l'output del modello**
+  (`ml_class_next()`, §9.2bis), non più la soglia. Memorizza `last_net_wh` (per l'innesco negoziazione) e
   incrementa `seq` **solo se** il messaggio è stato accodato (così il PDR resta coerente).
 - **`build_registry_json(buf,len)`** — produce il payload di **registrazione** §4.1
   (`node,type,cap_kwp,res[],proto[]`). È **condiviso**: lo usano sia la registrazione MQTT sia quella CoAP,
@@ -421,10 +454,12 @@ risorse sono solo il "canale"):
   arrivo) è **dove in Fase 3 si gestiranno `community/price` e `community/<id>/status`** (oggi ignorati).
 
 ### 9.5 Funzioni CoAP client + handler di risposta
-- **`build_peer_ep(ep,pid)`** — costruisce l'**endpoint CoAP di un vicino**: copia il **mio** prefisso /64
-  e sovrascrive l'IID con la convenzione Cooja `fd00::20p:p:p:p`. Nessun accoppiamento con la cloud → la
-  negoziazione è autonoma. (Gotcha noto: se i link-layer cambiano, l'IID va adattato — il log stampa
-  l'endpoint per verificarlo.)
+- **`peer_global_from_nbr(ep, nbr_addr)`** — (Fase 2.3, **sostituisce `build_peer_ep`**) costruisce
+  l'**endpoint CoAP globale di un vicino** dal suo indirizzo nella neighbor table: copia il **mio** prefisso
+  /64 e sovrascrive gli ultimi 8 byte (l'**IID**) con quelli del vicino. **Portabile** (vale sui dongle
+  nRF52840, IID da EUI-64): nessuna convenzione di indirizzo Cooja. Ritorna `false` se la rete non è pronta
+  o se l'indirizzo coincide con questo nodo. La scelta del *quale* vicino contattare è del
+  `negotiate_process`, che itera la neighbor table reale (§9.1) invece di indovinare gli indirizzi.
 - **`client_surplus_handler(resp)`** — risposta alla `GET /surplus`: estrae il payload, lo converte con
   `parse_kwh_wh` in `g_peer_surplus_wh`, alza `g_surplus_valid`. Su `resp==NULL` = timeout (vicino assente).
 - **`client_allocate_handler(resp)`** — risposta alla `POST /allocate`: logga il codice CoAP (o timeout).
@@ -494,36 +529,38 @@ Flusso completo: telemetria (MQTT) → la cloud vede tutto → greedy → `commu
 amount:q}` → **il nodo R** fa `GET /surplus` su D + `POST /allocate` (← qui il nodo è **client CoAP**) →
 `PUT /source` = `community` → LED verde.
 
-**Conseguenza sul codice esistente:** il `negotiate_process` (2.3) **non si butta** — cambia solo il
-*trigger*: oggi parte da solo quando `last_net_wh > EPS` (il nodo decide); in Fase 3 partirà alla ricezione
-di `community/<id>/status` (decide la cloud, parametri nel messaggio). Sparisce il loop "itera i vicini e
-scegli" → il nodo si **semplifica** (niente più guard `negotiating` contro i timeout a catena).
+**Conseguenza sul codice esistente:** il `negotiate_process` (2.3) è stato **mantenuto autonomo**
+(Opzione A) e, in questa iterazione, **corretto** per usare la *neighbor table* RPL (indirizzi reali dei
+vicini, §9.5) invece dell'IID Cooja. Resta un client CoAP che, in deficit, itera i vicini e chiede surplus.
+La **reazione a `community/<id>/status`** (negoziazione *diretta dalla cloud*) è un **task separato** non
+ancora scritto: i due approcci sono compatibili — l'autonomo fa anche da **fallback P2P** se la cloud tace
+(§10.6).
 
 > **Stato:** il **lato cloud** di questo flusso è ✅ fatto (`Dispatcher` pubblica `community/<id>/status` e
-> fa `PUT /source`); il **lato nodo** (reagire al messaggio e fare il P2P su istruzione) è ❌ ancora da
-> scrivere in `prosumer.c` — oggi il ramo `MQTT_EVENT_PUBLISH` è vuoto. Il `PUT /source`→LED funziona già.
+> fa `PUT /source`); il **lato nodo che reagisce a `status`** è ❌ ancora da scrivere in `prosumer.c` (oggi
+> il ramo `MQTT_EVENT_PUBLISH` è vuoto). Il `PUT /source`→LED e il **trigger autonomo 2.3** funzionano già.
 
 ### 10.3 Cosa fa la Cloud Application (le 5 responsabilità)
 1. **Ingest telemetria** (✅ fatto): `MqttIngest` → `measurements`. La "vista".
 2. **Directory dispositivi** (✅ fatto): `RegistryResource` + registry MQTT → `devices`.
 3. **Control logic closed-loop** (✅ build OK, 3.1–3.4/3.7): legge → matching greedy → attua → persiste (§10.1). Il cuore obbligatorio.
-4. **CLI** (❌ da fare, 3.5): l'utente governa il sistema a runtime (§10.4).
+4. **CLI** (✅ fatto, 3.5): l'utente governa il sistema a runtime (§10.4).
 5. **Metriche** (❌ Fase 4): durante gli stress test calcola latenza/PDR/import/self-consumption → `metrics`.
 
 Sintesi: la cloud **osserva** (MQTT→MySQL), **decide** (matching), **comanda** (CoAP/MQTT→attuatori),
 **si fa guidare** (CLI) e **si misura** (metrics). Il nodo è "stupido e autonomo"; la cloud è "intelligente
 e globale".
 
-### 10.4 Input utente via CLI (il minimo che soddisfa il bando) — ❌ da fare (3.5)
-Il bando vuole che **un comando utente cambi la logica applicativa live**. Bastano 2–3 comandi (picocli),
-**non** una CLI ricca (il punto di aggancio c'è già: `ControlLogic.setPolicy()` è pronto, la CLI deve solo
-chiamarlo):
-- **`set-policy <fairness|soc>`** — cambia il **criterio di ordinamento** del matching (passo ③): stessi
-  dati in ingresso, **allocazione diversa** in uscita. È il "vero" requisito input-utente.
-- **`set-price <valore>`** — pubblica su `community/price`: serve **doppio**, è input utente *e* innesca lo
-  scenario di congestione della Fase 4 (i nodi reagiscono al prezzo).
-- **`status`** — stampa `devices` + ultimo stato/sorgente di ogni nodo (read-only, comodo per la demo).
-- *(opzionale)* **`island <node> on|off`** — forza un nodo a staccarsi (utile per lo scenario "guasto").
+### 10.4 Input utente via CLI (il minimo che soddisfa il bando) — ✅ fatto (3.5)
+Il bando vuole che **un comando utente cambi la logica applicativa live**. Implementata in `cli/Cli.java`
+(picocli), letta da **stdin** nel processo cloud (thread daemon, oggetti vivi → effetto immediato). I comandi:
+- **`set-policy <fairness|soc|reciprocity>`** — cambia il **criterio di ordinamento** del matching
+  (passo ③): stessi dati in ingresso, **allocazione diversa** in uscita. È il "vero" requisito input-utente.
+- **`set-price <valore>`** — pubblica su `community/price` (`MqttIngest.publishPrice`): serve **doppio**, è
+  input utente *e* innesca lo scenario di congestione della Fase 4 (i nodi reagiscono al prezzo).
+- **`status`** — stampa la policy corrente + l'ultimo stato dei nodi attivi (`Db.latestStates`: net/soc),
+  read-only, comodo per la demo.
+- *(non implementato, opzionale)* **`island <node> on|off`** — forzare un nodo a staccarsi (scenario "guasto").
 
 ### 10.5 Il bottone (override locale sul nodo) — ❌ da fare
 Il **bottone** è sul *nodo* (Contiki `button-hal`) ed è un **override locale**: serve a far *disobbedire* il
@@ -554,7 +591,7 @@ cloud controllata **non è necessario**: lo annotiamo come estensione difendibil
 ### 10.7 Il codice della Cloud App, classe per classe
 Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Java 17). Stack: **Paho**
 (MQTT), **Californium** (CoAP), **Jackson** (JSON), **MySQL Connector/J + HikariCP** (DB), **SnakeYAML**
-(config), **picocli** (CLI, futura), **JUnit 5** (test).
+(config), **picocli** (CLI), **JUnit 5** (test).
 
 **Entry point e configurazione**
 - **`App.java`** — il `main`. In ordine: `Config.load()`; crea `Db` (pool HikariCP); avvia `MqttIngest`
@@ -562,9 +599,10 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
   Californium su `coap.bind_address:port` con `RegistryResource` (`startCoapServer`); poi **cabla la
   Fase 3.7**: `ControlLogic` (con `setPolicy` da config), `Dispatcher(ingest, new CommandClient(node_prefix))`,
   `ControlLoop(db, logic, dispatcher, stale_timeout_s)` e li **schedula** con uno
-  `ScheduledExecutorService` ogni `control.loop_period_s` (`scheduleAtFixedRate`). Registra uno **shutdown
-  hook** che ferma scheduler, ingest, CoAP server e pool; resta in attesa su un `CountDownLatch` (il
-  processo vive finché non arriva Ctrl-C).
+  `ScheduledExecutorService` ogni `control.loop_period_s` (`scheduleAtFixedRate`). **Avvia la CLI (3.5)**
+  su un thread daemon (`Cli.loop` legge stdin, condivide `logic`/`ingest`/`db` vivi). Registra uno
+  **shutdown hook** che ferma scheduler, ingest, CoAP server e pool; resta in attesa su un `CountDownLatch`
+  (il processo vive finché non arriva Ctrl-C o `quit` dalla CLI).
 - **`Config.java`** — wrapper minimale su `config.yaml`. `load()` legge `/config.yaml` dal classpath con
   SnakeYAML in una mappa annidata; `get(path…)` naviga la mappa chiave-per-chiave (errore chiaro se una
   chiave manca); `str(path…)` e `integer(path…)` sono gli accessor tipizzati (es. `cfg.str("mqtt","broker")`,
@@ -576,7 +614,8 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
   `Device` (Jackson) → `Db.upsertDevice`, altrimenti `Telemetry` → `Db.insertMeasurement` (un payload
   malformato viene **scartato** in `try/catch`, non abbatte l'ingest). **Novità 3.3**: `publishStatus(node,
   getFrom, amount)` pubblica `community/<node>/status` `{get_from,amount,source:"community"}` (QoS 1) — il
-  canale di comando del matching, riusando la stessa connessione.
+  canale di comando del matching, riusando la stessa connessione. **Novità 3.5**: `publishPrice(price)`
+  pubblica `community/price` `{price,ts}` (QoS 1), azionato dalla CLI `set-price` e innesco dello scenario 1.
 - **`coap/RegistryResource.java`** (Californium `CoapResource` su path `registry`) — `handlePOST()`
   deserializza il `Device` e fa `Db.upsertDevice` → risponde `2.01 CREATED` (o `4.00` se il payload è
   invalido). È il **mirror CoAP** della registrazione MQTT: stessa riga `devices`, upsert idempotente.
@@ -597,7 +636,9 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 - **`coap/CommandClient.java`** (Californium `CoapClient`) — `putSource(node, source)` fa `PUT /source`
   (CON, body `source=<…>`, content-format text) verso `coap://[<node_prefix>20N:N:N:N]/source` → **LED**;
   ritorna `true` se la risposta è di successo; gestisce timeout/eccezioni ritornando `false`. `nodeAddr(id)`
-  costruisce l'IID Cooja (stessa convenzione di `build_peer_ep` sul nodo).
+  costruisce l'indirizzo del nodo da `coap.node_prefix` + IID (convenzione Cooja, configurabile per la
+  collisione di prefisso). *Nota:* la **cloud** conosce gli id e usa questa convenzione per i comandi; il
+  **nodo**, per la negoziazione P2P, usa invece la *neighbor table* reale (§9.5), del tutto indipendente.
 - **`control/Dispatcher.java`** — orchestrazione I/O: per ogni `Allocation` chiama `MqttIngest.publishStatus`
   (istruzione di scambio); per ogni `SourceCommand` chiama `CommandClient.putSource` (LED). Solo invio: la
   decisione è già calcolata da `ControlLogic`.
@@ -605,6 +646,15 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
   `decideSources` → `Dispatcher.dispatch` → `Db.upsertActuator` per ogni sorgente. `run()` **cattura tutto**
   (un errore non deve fermare lo scheduler); `led(source)` mappa sorgente→colore (community=GREEN,
   battery=YELLOW, grid=RED) per la colonna `actuators.led`.
+
+**CLI — input utente (Fase 3.5)**
+- **`cli/Cli.java`** (picocli) — CLI interattiva su **stdin**, avviata da `App` su un thread daemon, che
+  condivide gli oggetti **vivi** (`ControlLogic`, `MqttIngest`, `Db`) → effetto immediato. `loop()` legge
+  riga per riga e dispatcha con `new CommandLine(this).execute(...)`; tre sottocomandi: `set-policy
+  <fairness|soc|reciprocity>` (→ `ControlLogic.setPolicy`, cambia l'ordinamento del matching live),
+  `set-price <v>` (→ `MqttIngest.publishPrice` su `community/price`, è anche l'innesco dello scenario 1),
+  `status` (→ `Db.latestStates`, stampa policy + net/soc dei nodi attivi). `help`/`quit` gestiti nel loop.
+  Soddisfa il requisito "input utente" del bando.
 
 **Persistenza**
 - **`db/Db.java`** (JDBC + HikariCP) — `insertMeasurement(Telemetry)` (telemetria, `ts=UTC_TIMESTAMP()`);
@@ -670,15 +720,15 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 | Requisito (bando) | Dove |
 |---|---|
 | MQTT **e** CoAP, scelta motivata | MQTT (Fase 1.4) ✅, CoAP (Fase 2) ✅; §3.5 |
-| CoAP **server e client** | server `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + client (interrogazione vicini ✅ 2.3, `POST /registry` ✅ 2.5) + `/surplus` Observable ✅ (2.7) |
+| CoAP **server e client** | server `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + client (interrogazione vicini ✅ 2.3 **neighbor table RPL**, `POST /registry` ✅ 2.5) + `/surplus` Observable ✅ (2.7) |
 | Registrazione dinamica (MQTT **+** CoAP) | `community/registry` ✅ (2.4) + `POST /registry` ✅ (2.5) → cloud `MqttIngest`+`RegistryResource` → `devices` ✅ (2.6) |
-| ML a bordo che decide | ❌ `model.h` sul nodo, `cls` in telemetria (3.6) |
-| Closed-loop control + input utente (CLI) | closed-loop ✅ build OK (`ControlLogic` greedy+policy 3.1/3.2, `Dispatcher`+`CommandClient` 3.3, `actuators` 3.4, `ControlLoop` in `App` 3.7) + CLI ❌ `Cli` (3.5); runtime da spuntare |
+| ML a bordo che decide | ✅ `model.h` sul nodo (albero), `cls` = output del modello in telemetria (3.6); parità Python↔C 0/70080 |
+| Closed-loop control + input utente (CLI) | closed-loop ✅ (`ControlLogic` greedy+policy 3.1/3.2, `Dispatcher`+`CommandClient` 3.3, `actuators` 3.4, `ControlLoop` in `App` 3.7) + CLI ✅ `Cli` (3.5: set-policy/set-price/status); build Java + runtime da spuntare |
 | 2 scenari di stress + 2 adattivi | ❌ congestione + guasto; rate/CBOR + degradazione (Fase 4) |
 | Bottone **e** LED | LED ✅ (Fase 2.2, `/source`→`leds_set`); bottone/override ❌ (da fare) |
 | Encoding motivato | JSON↔CBOR legato alla congestione (§3.6) |
 | Web UI Grafana | pannello net-load ✅ (1.7), pannelli con/senza adattamento (Fase 4) |
-| Notebook Colab + dataset | `ml/train.ipynb` con licenza+link Ausgrid |
+| Notebook Colab + dataset | ✅ `ml/train.ipynb` (licenza CC BY 3.0 AU + link Ausgrid, esegue end-to-end, esporta `model.h`) + `ml/export_model.py` |
 | Documento ≤10 pagine + zip, ≥4 gg prima | Fase 5 |
 
 ---

@@ -1,5 +1,6 @@
 package com.comunita;
 
+import com.comunita.cli.Cli;
 import com.comunita.coap.CommandClient;
 import com.comunita.coap.RegistryResource;
 import com.comunita.control.ControlLogic;
@@ -86,7 +87,15 @@ public final class App {
             shutdown.countDown();
         }));
 
-        System.out.printf("Comunita P2P - Cloud App :: ingest MQTT + CoAP /registry + control loop (%s, %ds) attivi. Ctrl-C per uscire.%n",
+        // Fase 3.5: CLI interattiva su stdin (set-policy / set-price / status).
+        // Gira su un thread daemon e condivide gli oggetti vivi (ControlLogic,
+        // MqttIngest, Db) → i comandi hanno effetto immediato sul control loop.
+        Cli cli = new Cli(logic, ingest, db, cfg.integer("control", "stale_timeout_s"));
+        Thread cliThread = new Thread(cli::loop, "cli");
+        cliThread.setDaemon(true);
+        cliThread.start();
+
+        System.out.printf("Comunita P2P - Cloud App :: ingest MQTT + CoAP /registry + control loop (%s, %ds) + CLI attivi. Ctrl-C per uscire.%n",
                 logic.policy(), period);
         shutdown.await();
     }

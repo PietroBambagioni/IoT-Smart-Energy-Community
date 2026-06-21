@@ -11,7 +11,7 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 
 ## Stato (al 2026-06-21)
 
-- ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven che compila (stub).
+- ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven (ingest MQTT + control loop + CLI; `App` non più stub).
 - ✅ `db/schema.sql` con le 4 tabelle.
 - ✅ **Fase 1.1–1.2** — pipeline dati eseguita: `data/processed/nodes.parquet` + `firmware/prosumer/node_data.h` generati e verificati (nodi = Customer 1/3/299/300). `prepare.py` filtra i 4 Customer **prima** del `melt` (fix memoria/OOM, picco RAM ~0.9 GB).
 - ✅ **Fase 1.3** — nodo minimo `firmware/prosumer/prosumer.c` (legge `node_data.h`, calcola e logga `net`) + `Makefile`/`project-conf.h`; logica verificata su host.
@@ -21,19 +21,21 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 - ✅ **Fase 1.7** — pannello Grafana **"Net-load per nodo"** validato sul flusso reale mote→MQTT→cloud→MySQL→Grafana (due curve, una per nodo) → **milestone M1 raggiunta**. `grafana/docker-compose.yml` avvia Grafana; datasource MySQL + pannello creati nella UI (export `grafana/dashboard.json` da committare). Guida: [`docs/guida_test_1.7_grafana.md`](docs/guida_test_1.7_grafana.md). **Gotcha fuso**: `ts` salvato in **UTC** + datasource *Session timezone = UTC* (altrimenti "no data").
 - ✅ **Fase 2 completa (codice + build OK)** — CoAP server/client sul nodo + registrazione dinamica su **entrambi** i protocolli + Observe:
   - **2.1–2.2** server CoAP: `/surplus`,`/soc` (GET), `/allocate` (POST,CON), `/source` (PUT,CON → **LED** grid/community/battery) in `firmware/prosumer/resources/`.
-  - **2.3** client CoAP: in deficit `negotiate_process` fa `GET /surplus` dei vicini + `POST /allocate` (CON, `min(deficit,surplus)`).
+  - **2.3** client CoAP: in deficit `negotiate_process` fa `GET /surplus` dei vicini + `POST /allocate` (CON, `min(deficit,surplus)`). **Fix neighbor table RPL**: gli indirizzi dei vicini si ricavano dalla *neighbor table* IPv6/RPL (prefisso /64 locale + IID del vicino), non più dall'IID Cooja → **portabile su nRF52840**.
   - **2.4–2.5** registrazione dinamica: `community/registry` (MQTT) **+** `POST /registry` (CoAP, `register_process`) verso la cloud, stesso payload §4.1.
   - **2.6** cloud: `MqttIngest` (registry) **+** `coap/RegistryResource` (Californium `CoapServer`) → upsert idempotente in `devices` (POJO `model/Device`); `App` avvia il CoAP server su `fd00::1:5683`.
   - **2.7** ✅ **Observe `/surplus` validato a runtime** (sim 4 prosumer + BR): `EVENT_RESOURCE` push-on-delta; client `coap-client -L 17 -s` riceve le notifiche push. Guida: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
   - Residui: test runtime negoziazione 2.3 fra 2 nodi e popolamento `devices` (2.6) lato cloud.
-- 🟡 **Fase 3 — anello cloud closed-loop (codice + build OK)** → milestone M3 parziale:
+- 🟡 **Fase 3 — anello cloud + CLI + ML a bordo** → milestone M3 quasi completa:
   - **3.1** `control/ControlLogic.match()` matching greedy multi-donatore (test JUnit) + value object `model/NodeState`,`model/Allocation`.
   - **3.2** policy commutabile `control/Policy` (`FAIRNESS`/`SOC`); `NodeState` += `soc` (test: la policy cambia l'allocazione).
   - **3.3** invio comandi: `coap/CommandClient` (`PUT /source` → LED), `MqttIngest.publishStatus` (`community/<id>/status`), `control/Dispatcher`; `ControlLogic.decideSources` (servito→community/scoperto→grid, testato).
   - **3.4** persistenza: `Db.upsertActuator` (tabella `actuators`) + `Db.latestStates` (filtro nodi stale).
   - **3.7** loop end-to-end: `control/ControlLoop` schedulato in `App` (`control.loop_period_s`) — l'anello cloud è chiuso e cablato (`mvn package` → 9/9 test, jar).
-  - **Mancano**: CLI picocli (**3.5**: `set-policy`/`set-price`/`status`), ML a bordo `model.h` (**3.6**), reazione del nodo a `community/<id>/status` (modifica firmware `prosumer.c`), **bottone** (override/islanding), e i **test runtime** end-to-end in Cooja (LED, `actuators`).
-- ❌ Fasi 4–5 e ML (§5): 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
+  - **3.5** ✅ CLI picocli `cli/Cli.java` (`set-policy`/`set-price`/`status`) su stdin nel processo cloud, oggetti vivi → effetto live; aggiunto `MqttIngest.publishPrice` (`community/price`).
+  - **3.6** ✅ ML a bordo: `ml/train.ipynb` (Colab) + `ml/export_model.py` → `model.h`; `prosumer.c` calcola le feature da `node_data.h` e mette `cls` = **output del modello**. Parità Python↔C **0/70080**, feature di bordo **0 mismatch su 2688 slot**. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
+  - **Mancano**: reazione del nodo a `community/<id>/status` (modifica firmware `prosumer.c`, task separato), **bottone** (override/islanding), la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`).
+- ✅ **ML (§5)** — notebook Colab `ml/train.ipynb` + `ml/export_model.py` → `model.h` (vedi Fase 3.6). ❌ **Fasi 4–5**: 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
 
 ## Codice dei prof (`file_prof/`)
 
@@ -60,7 +62,7 @@ file_prof/   lab dei docenti (riferimento da seguire, NON codice del progetto)
 - JDK 17+ e Maven
 - MySQL 8
 - Grafana
-- Python 3.10+ con `pandas` e `pyarrow` (solo per la pipeline dati offline e il notebook)
+- Python 3.10+ con `pandas`, `pyarrow`, `scikit-learn` (pipeline dati offline + training del modello/notebook)
 
 ## Avvio rapido (work in progress — vedi Fasi nel piano)
 
@@ -76,6 +78,15 @@ Note:
 - I 4 nodi sono **fissati** (`--customers 1,3,299,300`, default) e filtrati **prima** del `melt`. `node_data.h` è **committato** (il compagno lo ha senza rigenerarlo); `nodes.parquet` resta **gitignorato**. Entrambi si rigenerano con questo comando.
 - Il melt su tutti i ~300 Customer (~39M righe) andava in **OOM**: ora il filtro pre-melt lo evita (picco RAM ~0.9 GB), con output identico.
 
+### 1b. Modello ML a bordo ✅
+La `cls` in telemetria è decisa **a bordo** da `firmware/prosumer/model.h` (albero esportato come cascata di `if/else`). Rigeneralo da CLI oppure dal notebook Colab:
+```bash
+pip install pandas scikit-learn
+python ml/export_model.py --csv data/processed/nodes.csv --out-h ml/model.h --also firmware/prosumer/model.h
+# oppure: apri ml/train.ipynb in Colab, esegui tutto, scarica model.h in firmware/prosumer/
+```
+`model.h` è **committato** (il firmware builda senza rigenerarlo). Parità Python↔C verificata (**0/70080** campioni), feature di bordo 0 mismatch su 2688 slot.
+
 ### 2. Database
 ```bash
 mysql -u <user> -p < db/schema.sql
@@ -87,10 +98,11 @@ cd cloud
 mvn -q compile        # build
 mvn test              # JUnit ControlLogicTest (matching/policy/sorgenti)
 mvn package           # genera il jar eseguibile
-java -jar target/cloud-0.1.0.jar   # ingest MQTT→MySQL + CoAP /registry + control loop closed-loop — tienilo attivo durante la sim
+java -jar target/cloud-0.1.0.jar   # ingest MQTT→MySQL + CoAP /registry + control loop + CLI — tienilo attivo (terminale interattivo) durante la sim
 ```
 La control logic legge la **policy** e la cadenza dalla sezione `control:` di `cloud/src/main/resources/config.yaml`
-(`policy: FAIRNESS|SOC`, `loop_period_s`, `stale_timeout_s`); l'indirizzo dei nodi per i comandi CoAP da `coap.node_prefix`.
+(`policy: FAIRNESS|SOC|RECIPROCITY`, `loop_period_s`, `stale_timeout_s`); l'indirizzo dei nodi per i comandi CoAP da `coap.node_prefix`.
+Con la Cloud App in un **terminale interattivo**, la **CLI (3.5)** accetta: `set-policy <fairness|soc|reciprocity>` (live), `set-price <v>` (pubblica `community/price`), `status` (policy + stato nodi), `quit`.
 
 ### 4. Nodi Cooja
 Nodo `prosumer` in `firmware/prosumer/`: legge `node_data.h`, calcola `net` (Fase 1.3) e

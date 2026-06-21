@@ -1,0 +1,178 @@
+# Guida test runtime — 2.3 (neighbor table), 3.5 (CLI), 3.6 (ML a bordo)
+
+Procedura per validare a runtime le tre modifiche di questa iterazione. Presuppone
+l'ambiente già funzionante delle guide precedenti (`guida_test_1.4_mqtt.md`,
+`guida_test_2.7_observe.md`): Contiki-NG + Cooja, border router stock + `tunslip6`,
+Mosquitto con listener IPv6, MySQL con lo schema applicato, Cloud App buildata.
+
+Prerequisiti rapidi:
+
+```bash
+# broker
+printf 'listener 1883 ::\nallow_anonymous true\n' > /tmp/mosq-iot.conf
+mosquitto -v -c /tmp/mosq-iot.conf &
+# cloud (ingest + /registry + control loop + CLI). Va RIGENERATO il model.h e ribuildato il firmware.
+cd cloud && mvn -q package && java -jar target/cloud-0.1.0.jar
+# nodi: prima rigenera model.h (vedi 3.6) poi build
+cd firmware/prosumer && make TARGET=cooja
+```
+
+> Nota prefisso `fd00::/64`: se la LAN dell'host lo usa già, vale ancora la
+> host-route `/128` su `utun11` (o il prefisso `fd11::/64`) della guida 2.7 per
+> raggiungere i nodi **dall'host**. La negoziazione **nodo↔nodo** è interna alla
+> mesh e non dipende da quella route.
+
+---
+
+## 3.6 — ML a bordo: la `cls` viene dal modello
+
+**Cosa è cambiato.** `prosumer.c` non usa più la classe a soglia: calcola le feature
+`lag1, lag48, roll6, hour` dagli array di `node_data.h` e chiama `predict_class()`
+di `model.h` (albero addestrato in `ml/train.ipynb`). La `cls` nella telemetria
+(`community/<id>/telemetry`) è quindi l'**output del modello** per lo slot successivo.
+
+**Rigenerazione del modello (riproducibile):**
+
+```bash
+# da CLI (equivalente al notebook):
+python3 ml/export_model.py --csv data/processed/nodes.csv \
+        --out-h ml/model.h --also firmware/prosumer/model.h
+# oppure: apri ml/train.ipynb in Colab, esegui tutto, scarica model.h in firmware/prosumer/
+```
+
+**Parità Python↔C (già verificata, ripetibile):** compilare un harness che include
+`model.h`, dargli in pasto le feature del test set e confrontare con `clf.predict()`.
+Atteso: **0 disallineamenti** (verificato su 70.080 campioni di test + 2.688 slot
+embeddati, vedi sezione "validazione offline" in fondo).
+
+**Test in Cooja:**
+
+1. Avvia la sim (≥1 nodo) + BR + `tunslip6` + Mosquitto.
+2. Sottoscrivi la telemetria:
+
+   ```bash
+   mosquitto_sub -h ::1 -t 'community/+/telemetry' -v
+   ```
+3. **Atteso:** ogni messaggio ha `"cls":"surplus|neutro|deficit"`. Di notte
+   (gen≈0, slot con `lag1`>0.06 kWh) la classe è `deficit`; nelle ore centrali di
+   bel tempo (`lag1` molto negativo) diventa `surplus`. La `cls` riflette
+   `predict_class(lag1,lag48,roll6,hour)`, **non** il semplice segno del `net`
+   corrente (è una previsione dello slot successivo).
+4. Sanity opzionale: l'albero usa di fatto `lag1` (import. 0.90), poi `lag48`/`hour`;
+   `roll6` non è selezionato (resta nella firma, azzerato con `(void)`).
+
+---
+
+## 2.3 — Negoziazione con la neighbor table RPL (no più IID Cooja)
+
+**Cosa è cambiato.** Il `negotiate_process` non costruisce più l'indirizzo del
+vicino con la convenzione Cooja `fd00::20p:p:p:p`. Ora:
+
+1. fa uno **snapshot** della neighbor table IPv6/RPL (`uip_ds6_nbr_head/next`),
+   saltando il default router (BR/parent);
+2. per ogni vicino ricostruisce l'indirizzo **globale** = *mio prefisso /64* +
+   *IID del vicino* (`peer_global_from_nbr`) — portabile, vale anche sui dongle
+   nRF52840 (IID da EUI-64), nessuna assunzione sull'indirizzo;
+3. interroga i peer con `GET /surplus` (CON) e, al primo donatore con surplus>0,
+   invia `POST /allocate` (CON, `from&to&amount`).
+
+Lo **snapshot prima** delle richieste bloccanti evita di tenere un puntatore alla
+neighbor table vivo attraverso i `COAP_BLOCKING_REQUEST` (che cedono il controllo).
+
+**Test in Cooja (≥2 nodi prosumer + BR):**
+
+1. Usa una sim a 2+ nodi (es. estendi `firmware/prosumer/community-2nodes.csc`).
+   Tutti i mote **in raggio** (UDGM) così sono vicini a 1 hop.
+2. Avvia `tunslip6` + Mosquitto + Cloud App. Lascia convergere RPL ~30–60 s.
+3. Osserva i log seriali del nodo che va in **deficit** (telemetria con `net`>0):
+
+   ```
+   CoAP client: deficit <N> Wh -> interrogo i vicini (neighbor table RPL)
+   CoAP client: <K> vicino/i candidato/i nella neighbor table
+   CoAP client: GET coap://[fd00::...]/surplus
+   CoAP client: GET /surplus -> <x.xxx> kWh
+   CoAP client: POST coap://[fd00::...]/allocate  from=..&to=..&amount=..
+   CoAP client: POST /allocate -> 2.04
+   ```
+   e sul **donatore**: `CoAP /allocate: from=.. to=.. amount=.. kWh`.
+4. **Atteso:** `K ≥ 1` quando i vicini sono noti; l'indirizzo nei log è quello
+   reale del peer (ricostruito), non un IID inventato.
+
+**Gotcha "0 vicini candidati".** La neighbor table contiene i vicini a 1 hop con
+cui c'è stato traffico/ND. Se all'inizio è vuota verso i pari:
+- assicurati che i mote siano **in raggio radio** reciproco (UDGM);
+- lascia girare qualche slot: il traffico di rete (RPL, registrazione, e i
+  `PUT /source` della cloud verso i nodi) popola le entry di vicinato;
+- in `2.04`/timeout: un `GET /surplus` verso un non-prosumer (es. il BR, già
+  saltato) o un nodo spento viene scartato e si prova il successivo.
+
+Da host puoi ancora interrogare manualmente un nodo (libcoap, **sempre `-L 17`**,
+URL tra apici):
+
+```bash
+coap-client -m get -L 17 'coap://[fd00::...]/surplus'
+```
+
+---
+
+## 3.5 — CLI di runtime (set-policy / set-price / status)
+
+**Cosa è cambiato.** La Cloud App avvia una CLI interattiva su **stdin** (thread
+daemon) che condivide gli oggetti vivi (`ControlLogic`, `MqttIngest`, `Db`): i
+comandi hanno effetto **immediato** sul control loop.
+
+Avvia la cloud in un terminale interattivo (non in background) e digita i comandi:
+
+```text
+$ java -jar cloud/target/cloud-0.1.0.jar
+CLI comandi: set-policy <fairness|soc|reciprocity> | set-price <v> | status | help | quit
+
+status
+policy: FAIRNESS
+  nodo 1: net=0.420 kWh  soc=0.50
+  nodo 2: net=-0.310 kWh  soc=0.50
+
+set-policy soc
+policy -> SOC
+
+set-price 0.18
+price -> community/price {"price":0.180,"ts":...}
+```
+
+**Verifiche attese:**
+
+- `status` → stampa la policy corrente e l'ultimo stato dei nodi attivi
+  (`Db.latestStates`); se non arriva telemetria fresca: "nessun nodo attivo".
+- `set-policy soc` → il ciclo successivo (log `ciclo: ... policy=SOC`) ordina i
+  richiedenti per SoC crescente invece che per deficit (cambia l'abbinamento se il
+  surplus è scarso). `set-policy pippo` → messaggio d'errore, nessun cambk.
+- `set-price 0.18` → pubblica su `community/price`. Verifica con:
+
+  ```bash
+  mosquitto_sub -h ::1 -t 'community/price' -v
+  # community/price {"price":0.180,"ts":...}
+  ```
+  È anche l'innesco del **burst** dello scenario 1 (Fase 4).
+- `quit` (o Ctrl-C) → shutdown pulito (scheduler + ingest + CoAP + DB chiusi).
+
+> Se lanci la cloud con stdin non interattivo (pipe/`&`), la CLI termina subito a
+> EOF: per i comandi serve un terminale.
+
+---
+
+## Validazione offline già eseguita (riproducibile)
+
+Senza Cooja/MySQL, queste verifiche girano su host e sono già passate:
+
+- **ML — parità Python↔C:** `model.h` compilato con `gcc -Wall -Wextra` (pulito) e
+  confrontato con `clf.predict()` su **70.080** campioni di test → **0** mismatch.
+- **Firmware — feature di bordo:** harness che include `node_data.h` + `model.h` e
+  replica `net_at`/feature di `prosumer.c` su tutti i **2.688** slot embeddati
+  (4 nodi × 672): differenza massima feature **6.7e-7**, **0** mismatch di classe
+  vs scikit-learn → l'indicizzazione `lag1/lag48/roll6/hour` del firmware è corretta.
+- **Notebook:** `ml/train.ipynb` eseguito end-to-end (nbconvert) senza errori,
+  rigenera lo stesso `model.h` (accuratezza test 0.818 vs baseline 0.797).
+
+La build Java (`mvn package`, 9/9 test) va eseguita sulla macchina con JDK 17 +
+Maven: la sandbox di sviluppo ha solo un JRE 11 e niente accesso a Maven Central.
+```

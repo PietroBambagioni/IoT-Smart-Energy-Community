@@ -76,6 +76,19 @@ public final class MqttIngest implements MqttCallback {
         System.out.printf("status -> %s %s%n", topic, payload);
     }
 
+    /**
+     * Pubblica il prezzo su community/price (§4.1): broadcast cloud→nodi, usato
+     * dalla CLI (Fase 3.5, set-price) e come innesco del burst dello scenario 1
+     * (Fase 4). QoS 1: è un comando di controllo, non telemetria.
+     */
+    public void publishPrice(double price) throws MqttException {
+        String topic = "community/price";
+        String payload = String.format(Locale.US,
+                "{\"price\":%.3f,\"ts\":%d}", price, System.currentTimeMillis() / 1000L);
+        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
+        System.out.printf("price -> %s %s%n", topic, payload);
+    }
+
     @Override
     public void messageArrived(String topic, MqttMessage message) {
         try {

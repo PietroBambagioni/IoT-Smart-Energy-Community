@@ -16,9 +16,10 @@ import java.io.IOException;
  * cloud (l'altra è la metà server su /registry, Fase 2.6).
  *
  * Indirizzo del nodo: convenzione Cooja `<prefix>20N:N:N:N` (es. nodo 2 →
- * fd00::202:2:2:2), lo stesso IID che il nodo costruisce in build_peer_ep. Il
- * prefisso è configurabile (coap.node_prefix) per gestire la collisione di
- * prefisso fd00::/64 → fd11::/64 (vedi guida 2.7).
+ * fd00::202:2:2:2). La cloud conosce gli id logici e usa questa convenzione per i
+ * comandi; il nodo, per la negoziazione P2P, usa invece la neighbor table reale
+ * (peer_global_from_nbr). Il prefisso è configurabile (coap.node_prefix) per
+ * gestire la collisione di prefisso fd00::/64 → fd11::/64 (vedi guida 2.7).
  */
 public final class CommandClient {
 

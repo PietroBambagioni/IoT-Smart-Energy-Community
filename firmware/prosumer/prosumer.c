@@ -26,6 +26,7 @@
 #include "net/routing/routing.h"
 #include "net/ipv6/uip.h"
 #include "net/ipv6/uip-ds6.h"
+#include "net/ipv6/uip-ds6-nbr.h"
 #include "sys/etimer.h"
 #include "sys/node-id.h"
 #include "mqtt.h"
@@ -38,6 +39,7 @@
 
 #include "node_data.h"
 #include "prosumer-app.h"
+#include "model.h"
 
 /*---------------------------------------------------------------------------*/
 /* Configurazione MQTT (contratto §4.1; broker Mosquitto sull'host via tun).   */
@@ -76,6 +78,10 @@
 /* Buffer (dimensioni come nel lab). */
 #define BUFFER_SIZE             64
 #define APP_BUFFER_SIZE         256
+
+/* Vicini massimi considerati in una negoziazione (Fase 2.3): dimensione dello
+ * snapshot della neighbor table. La comunità è piccola (pochi nodi). */
+#define MAX_PEERS               8
 
 /*---------------------------------------------------------------------------*/
 /* Stati del client MQTT (come nel lab Vallati). Variabili di stato globali:
@@ -125,17 +131,29 @@ PROCESS(register_process, "Prosumer CoAP registration");
 AUTOSTART_PROCESSES(&prosumer_process, &negotiate_process, &register_process);
 
 /*---------------------------------------------------------------------------*/
-/* Classe surplus/neutro/deficit a soglia (segno del net in Wh).             */
-static const char *
-classify(int net_wh)
+/* net (kWh) di uno slot della serie embeddata, con wrap ciclico (la finestra
+ * di N_SLOTS si ripete in simulazione). Usato dalle feature ML.              */
+static float
+net_at(int s)
 {
-  if(net_wh < -EPS_WH) {
-    return "surplus";
-  }
-  if(net_wh > EPS_WH) {
-    return "deficit";
-  }
-  return "neutro";
+  s = ((s % (int)N_SLOTS) + (int)N_SLOTS) % (int)N_SLOTS;
+  return cons_data[idx][s] - gen_data[idx][s];
+}
+/*---------------------------------------------------------------------------*/
+/* Fase 3.6 — classe ML del PROSSIMO slot, decisa a bordo da model.h. Le feature
+ * (lag1, lag48, roll6, hour) si ricavano dai dati embeddati; predict_class() è
+ * l'albero addestrato in ml/train.ipynb portato a cascata di if/else. La
+ * decisione è del nodo (requisito "ML a bordo che decide autonomamente"). */
+static const char *
+ml_class_next(void)
+{
+  int p = (int)slot + 1;                 /* slot da prevedere */
+  float lag1 = net_at(p - 1);
+  float lag48 = net_at(p - 48);
+  float roll6 = (net_at(p - 1) + net_at(p - 2) + net_at(p - 3) +
+                 net_at(p - 4) + net_at(p - 5) + net_at(p - 6)) / 6.0f;
+  int hour = (p % 48) / 2;               /* 48 slot semiorari/giorno -> ora [0..23] */
+  return class_name(predict_class(lag1, lag48, roll6, hour));
 }
 /*---------------------------------------------------------------------------*/
 /* Formatta un valore in kWh come decimale a 3 cifre ("S.mmm"), con aritmetica
@@ -250,7 +268,7 @@ publish_telemetry(void)
                      "{\"node\":%u,\"ts\":%lu,\"gen\":%s,\"cons\":%s,"
                      "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u}",
                      node_num, (unsigned long)clock_seconds(),
-                     s_gen, s_cons, s_net, s_soc, classify(net_wh), seq);
+                     s_gen, s_cons, s_net, s_soc, ml_class_next(), seq);
 
   if(len <= 0 || len >= APP_BUFFER_SIZE) {
     printf("MQTT: payload troppo lungo, telemetria saltata (slot=%u)\n", slot);
@@ -365,21 +383,24 @@ client_register_handler(coap_message_t *response)
          response->code >> 5, response->code & 0x1f);
 }
 /*---------------------------------------------------------------------------*/
-/* Costruisce l'endpoint CoAP del vicino pid: stesso prefisso /64 di questo
- * nodo + IID del peer (convenzione Cooja: fd00::20p:p:p:p). false se la rete
- * non ha ancora un indirizzo globale. */
+/* Fase 2.3 (fix neighbor table RPL) — costruisce l'endpoint CoAP GLOBALE di un
+ * vicino a partire dal suo indirizzo nella neighbor table: prefisso /64 LOCALE
+ * + IID del vicino (byte 8..15). Portabile: l'IID è lo stesso in link-local
+ * (fe80::IID) e in globale (SLAAC), quindi vale anche sui dongle nRF52840 (dove
+ * l'IID deriva dall'EUI-64) senza alcuna convenzione di indirizzo Cooja.
+ * false se la rete non è pronta o se l'indirizzo coincide con questo nodo. */
 static bool
-build_peer_ep(coap_endpoint_t *ep, unsigned pid)
+peer_global_from_nbr(coap_endpoint_t *ep, const uip_ipaddr_t *nbr_addr)
 {
   uip_ds6_addr_t *me = uip_ds6_get_global(ADDR_PREFERRED);
   if(me == NULL) {
     return false;
   }
-  uip_ipaddr_copy(&ep->ipaddr, &me->ipaddr);
-  ep->ipaddr.u16[4] = UIP_HTONS(0x0200 | pid);
-  ep->ipaddr.u16[5] = UIP_HTONS(pid);
-  ep->ipaddr.u16[6] = UIP_HTONS(pid);
-  ep->ipaddr.u16[7] = UIP_HTONS(pid);
+  uip_ipaddr_copy(&ep->ipaddr, &me->ipaddr);        /* mio prefisso (+ mio IID) */
+  memcpy(&ep->ipaddr.u8[8], &nbr_addr->u8[8], 8);   /* sovrascrivo l'IID col vicino */
+  if(uip_ipaddr_cmp(&ep->ipaddr, &me->ipaddr)) {
+    return false;                                   /* sono io: salta */
+  }
   ep->port = UIP_HTONS(COAP_DEFAULT_PORT);
   ep->secure = false;
   return true;
@@ -519,57 +540,84 @@ PROCESS_THREAD(prosumer_process, ev, data)
  * Logica/buffer in variabili static: i protothread non preservano lo stack. */
 PROCESS_THREAD(negotiate_process, ev, data)
 {
-  static coap_endpoint_t peer_ep;
+  /* Snapshot dei vicini PRIMA delle richieste bloccanti: COAP_BLOCKING_REQUEST
+   * cede il controllo e la neighbor table potrebbe cambiare nel frattempo, quindi
+   * non si itera la tabella tenendo un puntatore vivo tra una GET e l'altra. */
+  static coap_endpoint_t peers[MAX_PEERS];
   static coap_message_t request[1];
   static char ep_str[CONFIG_IP_ADDR_STR_LEN];
   static char body[48];
   static char s_amount[12];
-  static unsigned pid;
+  static uip_ds6_nbr_t *nbr;
+  static const uip_ipaddr_t *na;
+  static const uip_ipaddr_t *defrt;
+  static unsigned peer_label;
+  static int npeers;
+  static int pi;
   static int amount_wh;
   static int blen;
+  static bool done;
 
   PROCESS_BEGIN();
 
   while(1) {
     PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_POLL);
 
-    printf("CoAP client: deficit %d Wh -> cerco surplus tra i vicini\n",
+    printf("CoAP client: deficit %d Wh -> interrogo i vicini (neighbor table RPL)\n",
            g_deficit_wh);
 
-    for(pid = 1; pid <= N_NODES; pid++) {
-      if(pid == node_num) {
-        continue;   /* salta sé stesso */
+    /* 1) Scansione (non bloccante) della neighbor table → endpoint dei peer. */
+    npeers = 0;
+    defrt = uip_ds6_defrt_choose();   /* il default router (BR/parent) non è un peer */
+    for(nbr = uip_ds6_nbr_head(); nbr != NULL && npeers < MAX_PEERS;
+        nbr = uip_ds6_nbr_next(nbr)) {
+      na = uip_ds6_nbr_get_ipaddr(nbr);
+      if(na == NULL) {
+        continue;
       }
-      if(!build_peer_ep(&peer_ep, pid)) {
-        printf("CoAP client: indirizzo globale non pronto, annullo\n");
-        break;
+      if(defrt != NULL && uip_ipaddr_cmp(na, defrt)) {
+        continue;   /* salta il border router / parent RPL */
       }
-      coap_endpoint_snprint(ep_str, sizeof(ep_str), &peer_ep);
+      if(peer_global_from_nbr(&peers[npeers], na)) {
+        npeers++;
+      }
+    }
+    printf("CoAP client: %d vicino/i candidato/i nella neighbor table\n", npeers);
 
-      /* 1) Chiedo il surplus del vicino. */
+    /* 2) Interroga i peer e alloca dal primo donatore con surplus. */
+    done = false;
+    for(pi = 0; pi < npeers && !done; pi++) {
+      coap_endpoint_snprint(ep_str, sizeof(ep_str), &peers[pi]);
+
       coap_init_message(request, COAP_TYPE_CON, COAP_GET, 0);
       coap_set_header_uri_path(request, "/surplus");
       printf("CoAP client: GET %s/surplus\n", ep_str);
-      COAP_BLOCKING_REQUEST(&peer_ep, request, client_surplus_handler);
+      COAP_BLOCKING_REQUEST(&peers[pi], request, client_surplus_handler);
 
       if(!g_surplus_valid || g_peer_surplus_wh <= 0) {
         continue;   /* vicino assente o senza surplus: prova il prossimo */
       }
 
-      /* 2) Richiedo min(deficit, surplus) al donatore. */
+      /* Richiedo min(deficit, surplus) al donatore. `from` = ultimo byte dell'IID
+       * del donatore (in Cooja == id logico; su HW etichetta stabile — il donatore
+       * è comunque individuato dall'indirizzo a cui spedisco). */
       amount_wh = g_peer_surplus_wh < g_deficit_wh ? g_peer_surplus_wh
                                                    : g_deficit_wh;
       fmt_kwh(s_amount, sizeof(s_amount), amount_wh / 1000.0f);
+      peer_label = peers[pi].ipaddr.u8[15];
       blen = snprintf(body, sizeof(body), "from=%u&to=%u&amount=%s",
-                      pid, node_num, s_amount);
+                      peer_label, node_num, s_amount);
       coap_init_message(request, COAP_TYPE_CON, COAP_POST, 0);
       coap_set_header_uri_path(request, "/allocate");
       coap_set_payload(request, (uint8_t *)body, blen);
       printf("CoAP client: POST %s/allocate  %s\n", ep_str, body);
-      COAP_BLOCKING_REQUEST(&peer_ep, request, client_allocate_handler);
-      break;   /* allocazione richiesta: negoziazione conclusa */
+      COAP_BLOCKING_REQUEST(&peers[pi], request, client_allocate_handler);
+      done = true;   /* allocazione richiesta: negoziazione conclusa */
     }
 
+    if(!done) {
+      printf("CoAP client: nessun vicino con surplus -> deficit a carico rete\n");
+    }
     negotiating = false;
   }
 
