@@ -72,7 +72,7 @@
 
 - ✅ **Fase 2.3 (fix neighbor table) + 3.5 (CLI) + 3.6 (ML a bordo)** — **(2.3)** `negotiate_process` itera la **neighbor table IPv6/RPL** (`uip_ds6_nbr_head/next`) e ricostruisce l'indirizzo globale del vicino (prefisso /64 locale + IID, `peer_global_from_nbr`) → portabile su nRF52840; snapshot dei peer prima dei `COAP_BLOCKING_REQUEST`; salta il default router. `build_peer_ep` rimossa. **(3.6)** `ml/export_model.py` + `ml/train.ipynb` addestrano un albero `max_depth=4` (lag1/lag48/roll6/hour) → `ml/model.h` + `firmware/prosumer/model.h`; `prosumer.c` calcola le feature da `node_data.h` (`net_at`/`ml_class_next`) e mette `cls = output del modello` (rimossa `classify()`). **Parità Python↔C 0/70080**, feature di bordo **0 mismatch su 2688 slot**, build host `gcc -Wall -Wextra` pulita; albero 0.818 vs baseline 0.797. **(3.5)** `cli/Cli.java` (picocli, stdin nel processo cloud): `set-policy`/`set-price`/`status` live; `MqttIngest.publishPrice` (`community/price`). Validati offline; **build Java + runtime Cooja da spuntare**. Guida: `docs/guida_test_2.3_3.5_3.6.md`.
 
-**In corso / da fare:** Fase 2 — ✅ completa (build OK; 2.3 ora con **neighbor table RPL**); Fase 3 — ✅ 3.1–3.4 e 3.7 + **3.5 (CLI)** e **3.6 (ML a bordo)**, tutti fatti (3.1/3.2 test JUnit; 3.5/3.6 validati offline: parità ML 0/70080, harness feature 0 mismatch); blocco **ML §5 ✅** (notebook + `export_model.py`). Restano: il **lato nodo** che reagisce a `community/<id>/status` (modifica firmware `prosumer.c`, task separato), il **bottone** (override), la **build Java** (`mvn package` su JDK17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`). Poi Fase 4 (stress + adattivi + Grafana) e Fase 5 (report/demo). Dettaglio task-per-task ✅/❌ nelle tabelle delle fasi e nella checklist §13.
+**In corso / da fare:** Fase 2 — ✅ completa (build OK; 2.3 ora con **neighbor table RPL**); Fase 3 — ✅ 3.1–3.4 e 3.7 + **3.5 (CLI)** e **3.6 (ML a bordo)** + **3.8 (reazione del nodo a `community/<id>/status`)** (flusso cloud-directed con indirizzo reale del donatore + watchdog di fallback autonomo), tutti fatti (3.1/3.2 test JUnit; 3.5/3.6 validati offline: parità ML 0/70080, harness feature 0 mismatch; parsing dello status validato su host); blocco **ML §5 ✅** (notebook + `export_model.py`). Restano: il **bottone** (override), la **build Java** (`mvn package` su JDK17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`). Poi Fase 4 (stress + adattivi + Grafana) e Fase 5 (report/demo). Dettaglio task-per-task ✅/❌ nelle tabelle delle fasi e nella checklist §13.
 
 > Artefatti: `node_data.h` **committato** (build firmware senza rigenerare); `nodes.parquet` **gitignorato**. Entrambi rigenerabili con `prepare.py`.
 
@@ -398,19 +398,20 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 - **Matching solo nella cloud.** La `ControlLogic` ha la vista globale (`measurements`) e fa un **greedy**:
   donatori ordinati per surplus DESC, richiedenti per deficit DESC, alloca `min(S,D)` finché copre (supporta
   **più donatori per richiedente**). *Niente ricerca "ottima"*: con 3–4 nodi è over-engineering non richiesto.
-- **Nodo esecutore-client, non più decisore autonomo.** La cloud istruisce il richiedente via
-  `community/<id>/status` (*chi* contattare, *quanto*); **il nodo esegue** `GET /surplus`+`POST /allocate`
-  verso il donatore → resta **client CoAP**. Il `negotiate_process` (2.3) non si butta: cambia solo il
-  *trigger* (da `last_net_wh>EPS` autonomo → ricezione di `community/<id>/status`).
+- **Nodo esecutore-client, non più decisore autonomo (✅ implementato).** La cloud istruisce il richiedente
+  via `community/<id>/status` (*chi* contattare con `get_from_addr`, *quanto*); **il nodo esegue**
+  `GET /surplus`+`POST /allocate` verso il donatore → resta **client CoAP**. Il `negotiate_process` (2.3)
+  non si butta: ora ha **due trigger** — ricezione di `community/<id>/status` (cloud-directed) e, come
+  fallback, `last_net_wh>EPS` autonomo dopo il watchdog.
 - **Backstop rete.** Deficit residuo non coperto dalla comunità → `PUT /source="grid"` (LED rosso) =
   `grid_import` in `metrics`. Non è un fallimento: è la metrica "buona" da minimizzare.
 - **CLI minima** (soddisfa "input utente"): `set-policy <fairness|soc>` (cambia l'ordinamento del matching),
   `set-price <v>` (pubblica `community/price`, innesca anche lo scenario 1), `status` (read-only).
 - **Bottone = toggle islanding** (override locale): il nodo si isola, forza il LED, flag `override` in
   telemetria → la cloud lo esclude dal matching. Visivo per la demo + aggancio allo scenario "guasto".
-- **Tradeoff noto (non implementato):** centralizzare perde resilienza se la cloud è giù. *Estensione
-  difendibile, non pianificata:* watchdog sul nodo → se non arriva `status` entro 1–2 slot ed è in deficit,
-  riattiva la vecchia logica 2.3 come **fallback P2P autonomo**.
+- **Tradeoff noto (✅ risolto):** centralizzare perderebbe resilienza se la cloud è giù → implementato un
+  **watchdog** sul nodo: se non arriva `status` entro `WATCHDOG_SLOTS` slot ed è in deficit, riattiva la
+  logica 2.3 come **fallback P2P autonomo** (meglio dei due mondi; base per lo scenario "guasto" Fase 4).
 
 | # | Task | Done quando |
 |---|---|---|
@@ -420,9 +421,10 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 | ✅ 3.4 | Persistenza: `Db.upsertActuator` aggiorna `actuators` (sorgente/LED) ad ogni ciclo (`measurements` già da ingest; `metrics` → Fase 4) | **Build OK** (runtime DB da fare): upsert su `node` (PK), `led` da sorgente, `updated_at` UTC; lettura stato `Db.latestStates` con filtro stale |
 | ✅ 3.5 | `Cli.java` (picocli): `set-policy <fairness\|soc\|reciprocity>`, `set-price <v>`, `status` | **Fatto**: CLI su stdin nel processo cloud (thread daemon in `App`), condivide `ControlLogic`/`MqttIngest`/`Db` vivi → effetto live. `set-policy` cambia l'ordinamento del matching, `set-price` pubblica `community/price` (innesco scenario 1), `status` legge `Db.latestStates`. Aggiunto `MqttIngest.publishPrice`. Build Java da spuntare su JDK17 (`mvn package`) |
 | ✅ 3.6 | Integrazione `model.h` nel nodo: la **classe** è decisa a bordo | **Fatto**: `ml/export_model.py` + `ml/train.ipynb` (Colab) addestrano un albero `max_depth=4` (feature `lag1/lag48/roll6/hour`, split temporale 2012-07-01) → `model.h`; `prosumer.c` calcola le feature da `node_data.h` e `cls = class_name(predict_class(...))` (sostituisce la soglia). **Parità Python↔C 0/70080**; feature di bordo **0 mismatch su 2688 slot**; albero 0.818 vs baseline 0.797 |
-| ✅ 3.7 | Loop end-to-end: `ControlLoop` (read `latestStates` → `match`+`decideSources` → `Dispatcher` → `upsertActuator`) schedulato in `App` (`control.loop_period_s`) | **Build OK** (runtime end-to-end da fare): `ScheduledExecutorService`, `run()` non propaga eccezioni; `Dispatcher`/`CommandClient` ora **cablati**. Resta da osservare un giro reale in Cooja (LED) e la reazione del nodo a `community/<id>/status` (modifica firmware) |
+| ✅ 3.7 | Loop end-to-end: `ControlLoop` (read `latestStates` → `match`+`decideSources` → `Dispatcher` → `upsertActuator`) schedulato in `App` (`control.loop_period_s`) | **Build OK** (runtime end-to-end da fare): `ScheduledExecutorService`, `run()` non propaga eccezioni; `Dispatcher`/`CommandClient` ora **cablati**. Resta da osservare un giro reale in Cooja (LED) |
+| ✅ 3.8 | **Reazione del nodo a `community/<id>/status`** (flusso cloud-directed) + **watchdog** di fallback autonomo | **Fatto** (parsing validato su host; runtime Cooja da spuntare): cloud — `coap/RegistryResource` impara l'IPv6 reale dal `POST /registry` (`coap/NodeAddressRegistry`), `Dispatcher`/`MqttIngest.publishStatus` inviano `get_from_addr`; nodo — `prosumer.c` si sottoscrive a `status`, fa `parse_status` e negozia verso il donatore (`negotiate_process` dual-mode), watchdog `slots_since_status>WATCHDOG_SLOTS` → fallback 2.3. Contratto §4.1 aggiornato (`get_from_addr`). Guida: `docs/guida_test_2.3_3.5_3.6.md` |
 
-**Milestone M3** 🟡 **(quasi completa, lato cloud build OK):** anello closed-loop cablato — `ControlLogic` (match greedy + policy + sorgenti) → `Dispatcher` (status MQTT + `PUT /source`) → `Db.upsertActuator`, schedulato in `App` (`ControlLoop`); **CLI** (3.5 ✅) e **ML a bordo** `model.h` (3.6 ✅) ora fatti e validati offline. **Mancano** per chiudere M3: la **reazione del nodo** a `community/<id>/status` (modifica firmware `prosumer.c`, scelta come task separato), il **bottone** (override) e il **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`). Guida runtime: `docs/guida_test_2.3_3.5_3.6.md`.
+**Milestone M3** 🟡 **(quasi completa, lato cloud build OK):** anello closed-loop cablato — `ControlLogic` (match greedy + policy + sorgenti) → `Dispatcher` (status MQTT + `PUT /source`) → `Db.upsertActuator`, schedulato in `App` (`ControlLoop`); **CLI** (3.5 ✅), **ML a bordo** `model.h` (3.6 ✅) e **reazione del nodo a `community/<id>/status`** (3.8 ✅, flusso cloud-directed + watchdog) ora fatti e validati offline. **Mancano** per chiudere M3: il **bottone** (override) e il **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`). Guida runtime: `docs/guida_test_2.3_3.5_3.6.md`.
 
 ### Fase 4 — Stress test + meccanismi adattivi + Grafana
 

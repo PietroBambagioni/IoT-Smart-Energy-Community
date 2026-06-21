@@ -1,4 +1,4 @@
-# Guida test runtime — 2.3 (neighbor table), 3.5 (CLI), 3.6 (ML a bordo)
+# Guida test runtime — 2.3 (neighbor table), 3.5 (CLI), 3.6 (ML a bordo), 3.8 (cloud-directed)
 
 Procedura per validare a runtime le tre modifiche di questa iterazione. Presuppone
 l'ambiente già funzionante delle guide precedenti (`guida_test_1.4_mqtt.md`,
@@ -83,11 +83,15 @@ neighbor table vivo attraverso i `COAP_BLOCKING_REQUEST` (che cedono il controll
 
 1. Usa una sim a 2+ nodi (es. estendi `firmware/prosumer/community-2nodes.csc`).
    Tutti i mote **in raggio** (UDGM) così sono vicini a 1 hop.
-2. Avvia `tunslip6` + Mosquitto + Cloud App. Lascia convergere RPL ~30–60 s.
+2. Avvia `tunslip6` + Mosquitto. **Per isolare il fallback autonomo**, tieni spento il
+   control loop della cloud (non avviare la Cloud App, o fermala): così nessun
+   `community/<id>/status` raggiunge i nodi e dopo `WATCHDOG_SLOTS` slot scatta la
+   negoziazione autonoma. Lascia convergere RPL ~30–60 s.
 3. Osserva i log seriali del nodo che va in **deficit** (telemetria con `net`>0):
 
    ```
-   CoAP client: deficit <N> Wh -> interrogo i vicini (neighbor table RPL)
+   watchdog: nessun comando cloud da <N> slot -> fallback autonomo
+   CoAP client (fallback autonomo): deficit <N> Wh -> neighbor table RPL
    CoAP client: <K> vicino/i candidato/i nella neighbor table
    CoAP client: GET coap://[fd00::...]/surplus
    CoAP client: GET /surplus -> <x.xxx> kWh
@@ -96,7 +100,8 @@ neighbor table vivo attraverso i `COAP_BLOCKING_REQUEST` (che cedono il controll
    ```
    e sul **donatore**: `CoAP /allocate: from=.. to=.. amount=.. kWh`.
 4. **Atteso:** `K ≥ 1` quando i vicini sono noti; l'indirizzo nei log è quello
-   reale del peer (ricostruito), non un IID inventato.
+   reale del peer (ricostruito), non un IID inventato. Il **flusso guidato dalla cloud**
+   (con il control loop attivo) si testa nella sezione **3.8** qui sotto.
 
 **Gotcha "0 vicini candidati".** La neighbor table contiene i vicini a 1 hop con
 cui c'è stato traffico/ND. Se all'inizio è vuota verso i pari:
@@ -112,6 +117,85 @@ URL tra apici):
 ```bash
 coap-client -m get -L 17 'coap://[fd00::...]/surplus'
 ```
+
+---
+
+## 3.8 — Flusso cloud-directed: il nodo reagisce a `community/<id>/status` (+ watchdog)
+
+**Cosa è cambiato.** Il nodo non decide più da solo chi contattare: la **cloud** fa il
+matching globale e gli dice *chi* è il donatore e *qual è il suo indirizzo IPv6 reale*; il
+nodo esegue `GET /surplus`+`POST /allocate` verso quell'indirizzo (resta client CoAP). Se la
+cloud tace, un **watchdog** riattiva la negoziazione autonoma (§2.3).
+
+Catena: nodo → `POST /registry` (CoAP) → la cloud impara l'IPv6 reale del nodo
+(`RegistryResource` → `NodeAddressRegistry`) → il control loop abbina surplus/deficit →
+`Dispatcher` risolve l'indirizzo del donatore → `community/<id>/status` con `get_from_addr`
+→ il nodo richiedente fa il parse e contatta il donatore.
+
+**Prerequisiti.** Catena completa attiva: Cooja (≥2 nodi, almeno uno in surplus e uno in
+deficit nello stesso slot) + BR + `tunslip6` + Mosquitto + MySQL (schema applicato) +
+**Cloud App in esecuzione** (ingest + CoAP `/registry` + control loop). Tieni
+`control.loop_period_s` (`config.yaml`) **<** `WATCHDOG_SLOTS × 2 s` perché il comando della
+cloud arrivi prima che scatti il watchdog.
+
+### Test A — flusso guidato dalla cloud
+
+1. Avvia tutto e lascia arrivare le registrazioni. Nel log della **cloud** verifica che
+   abbia imparato gli indirizzi reali (dal `POST /registry`):
+
+   ```
+   registry CoAP <- node=1 type=prosumer addr=fd00::201:1:1:1
+   registry CoAP <- node=2 type=prosumer addr=fd00::202:2:2:2
+   ```
+2. Quando il control loop trova un abbinamento, la cloud pubblica lo status (verifica anche
+   da host con `mosquitto_sub -h ::1 -t 'community/+/status' -v`):
+
+   ```
+   status -> community/1/status {"get_from":2,"get_from_addr":"fd00::202:2:2:2","amount":0.200,"source":"community"}
+   ```
+3. Sul **nodo richiedente** (qui id 1) i log mostrano la reazione *cloud-directed*:
+
+   ```
+   MQTT: subscribe community/1/status
+   MQTT status: contatta fd00::202:2:2:2 per <N> Wh
+   CoAP client (cloud-directed): deficit <N> Wh -> contatto fd00::202:2:2:2
+   CoAP client: GET coap://[fd00::202:2:2:2]/surplus
+   CoAP client: GET /surplus -> <x.xxx> kWh
+   CoAP client: POST coap://[fd00::202:2:2:2]/allocate  from=2&to=1&amount=<x.xxx>
+   CoAP client: POST /allocate -> 2.04
+   ```
+   e sul **donatore** (id 2): `CoAP /allocate: from=2 to=1 amount=<x.xxx> kWh`, più il
+   `PUT /source` della cloud che accende il LED **verde** (community).
+4. **Atteso:** l'indirizzo in `get_from_addr` e nei log del nodo è quello **reale** del
+   donatore (lo stesso del log `registry CoAP <- ... addr=...`), non una convenzione Cooja.
+   Il nodo **non** entra nel ramo "fallback autonomo".
+
+### Test B — watchdog (fallback se la cloud tace)
+
+1. Con la sim in corso, **ferma la Cloud App** (Ctrl-C): i nodi smettono di ricevere
+   `community/<id>/status`.
+2. Su un nodo in deficit, dopo `WATCHDOG_SLOTS` slot senza comando:
+
+   ```
+   watchdog: nessun comando cloud da <N> slot -> fallback autonomo
+   CoAP client (fallback autonomo): deficit <N> Wh -> neighbor table RPL
+   ...
+   ```
+   (prosegue come nella §2.3 — itera i vicini reali).
+3. **Atteso:** il sistema **sopravvive** alla caduta della cloud (matching P2P best-effort).
+   Riavviando la cloud, alla prima `status` ricevuta il watchdog si azzera e il nodo torna
+   in modalità cloud-directed.
+
+**Gotcha.**
+- **`get_from_addr` vuoto** → la cloud non ha (ancora) la registrazione CoAP del donatore
+  (`addresses.get(from)==null`): logga `indirizzo del donatore N sconosciuto` e il nodo cade
+  sul watchdog. Verifica che la registrazione CoAP (2.5) arrivi (tun up, cloud in ascolto su
+  `coap.bind_address`).
+- **Watchdog troppo aggressivo** → se `WATCHDOG_SLOTS × 2 s` < `control.loop_period_s`, il
+  nodo rinegozia da solo prima che la cloud comandi: alza `WATCHDOG_SLOTS` o abbassa il
+  periodo del loop.
+- La negoziazione **nodo↔nodo** è interna alla mesh; la host-route `/128` (guida 2.7) serve
+  solo per i test manuali *da host*, non per il traffico fra i nodi.
 
 ---
 

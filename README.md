@@ -34,7 +34,8 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
   - **3.7** loop end-to-end: `control/ControlLoop` schedulato in `App` (`control.loop_period_s`) — l'anello cloud è chiuso e cablato (`mvn package` → 9/9 test, jar).
   - **3.5** ✅ CLI picocli `cli/Cli.java` (`set-policy`/`set-price`/`status`) su stdin nel processo cloud, oggetti vivi → effetto live; aggiunto `MqttIngest.publishPrice` (`community/price`).
   - **3.6** ✅ ML a bordo: `ml/train.ipynb` (Colab) + `ml/export_model.py` → `model.h`; `prosumer.c` calcola le feature da `node_data.h` e mette `cls` = **output del modello**. Parità Python↔C **0/70080**, feature di bordo **0 mismatch su 2688 slot**. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
-  - **Mancano**: reazione del nodo a `community/<id>/status` (modifica firmware `prosumer.c`, task separato), **bottone** (override/islanding), la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`).
+  - **3.8** ✅ reazione del nodo a `community/<id>/status` (flusso *cloud-directed*: `RegistryResource`+`NodeAddressRegistry` imparano l'IPv6 reale → `get_from_addr` nello status → `prosumer.c` fa `parse_status` e negozia verso il donatore) + **watchdog** di fallback autonomo. Parsing validato su host. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
+  - **Mancano**: **bottone** (override/islanding), la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`).
 - ✅ **ML (§5)** — notebook Colab `ml/train.ipynb` + `ml/export_model.py` → `model.h` (vedi Fase 3.6). ❌ **Fasi 4–5**: 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
 
 ## Codice dei prof (`file_prof/`)
@@ -65,6 +66,8 @@ file_prof/   lab dei docenti (riferimento da seguire, NON codice del progetto)
 - Python 3.10+ con `pandas`, `pyarrow`, `scikit-learn` (pipeline dati offline + training del modello/notebook)
 
 ## Avvio rapido (work in progress — vedi Fasi nel piano)
+
+> 🧪 **Test end-to-end in Cooja**: tutti i comandi di bring-up + gli smoke test per ogni feature (Fasi 1→3), in un'unica sequenza copia-incolla, sono in **[`docs/runbook_cooja.md`](docs/runbook_cooja.md)**. Le sezioni sotto sono il quickstart per-componente; le guide per-fase (linkate in fondo al runbook) hanno il dettaglio.
 
 ### 1. Dati ✅
 I 3 CSV annuali Ausgrid sono in `data/raw/`. Genera gli artefatti con:
