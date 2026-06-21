@@ -83,6 +83,11 @@
  * snapshot della neighbor table. La comunità è piccola (pochi nodi). */
 #define MAX_PEERS               8
 
+/* Fase 3 — fallback P2P autonomo: slot consecutivi senza comando dalla cloud
+ * (né community/<id>/status né PUT /source) dopo cui un nodo in deficit
+ * rinegozia da solo. Da tarare > (control.loop_period_s / SLOT_INTERVAL). */
+#define WATCHDOG_SLOTS          4
+
 /*---------------------------------------------------------------------------*/
 /* Stati del client MQTT (come nel lab Vallati). Variabili di stato globali:
  * Contiki non garantisce la consistenza delle locali tra context switch. */
@@ -124,6 +129,14 @@ static int g_deficit_wh;        /* deficit da coprire (Wh), passato al negoziato
 static int g_peer_surplus_wh;   /* surplus del vicino interrogato (Wh) */
 static bool g_surplus_valid;    /* la GET /surplus ha avuto risposta */
 static bool negotiating;        /* negoziazione in corso → niente ri-entranza */
+
+/* Fase 3 — negoziazione guidata dalla cloud (community/<id>/status) + watchdog. */
+static char status_topic[BUFFER_SIZE];   /* community/<id>/status (sottoscritto) */
+static bool subscribed;                  /* sottoscrizione a status già fatta */
+static char g_target_addr[CONFIG_IP_ADDR_STR_LEN]; /* indirizzo IPv6 di Y (dalla cloud) */
+static bool g_have_target;               /* true: negozia verso g_target_addr; false: autonoma */
+static int g_status_amount_wh;           /* quantità richiesta dalla cloud (Wh) */
+static int slots_since_status;           /* slot dall'ultimo comando cloud → watchdog */
 
 PROCESS(prosumer_process, "Prosumer node (data + MQTT)");
 PROCESS(negotiate_process, "Prosumer CoAP negotiation");
@@ -227,6 +240,7 @@ prosumer_set_source(const char *src)
   } else {
     return 0;   /* sorgente non valida */
   }
+  slots_since_status = 0;   /* la cloud ha comandato la sorgente → watchdog azzerato (Fase 3) */
   printf("CoAP /source: sorgente=%s -> LED\n", active_source);
   return 1;
 }
@@ -406,6 +420,54 @@ peer_global_from_nbr(coap_endpoint_t *ep, const uip_ipaddr_t *nbr_addr)
   return true;
 }
 /*---------------------------------------------------------------------------*/
+/* Cerca `needle` nei primi `len` byte di `p` e ritorna il puntatore subito DOPO
+ * la prima occorrenza, o NULL. Parser minimale: il payload status è piccolo. */
+static const char *
+find_after(const char *p, int len, const char *needle)
+{
+  int nlen = (int)strlen(needle);
+  for(int i = 0; i + nlen <= len; i++) {
+    if(memcmp(p + i, needle, nlen) == 0) {
+      return p + i + nlen;
+    }
+  }
+  return NULL;
+}
+/*---------------------------------------------------------------------------*/
+/* Fase 3 — parse del payload community/<id>/status (§4.1):
+ * {"get_from":Y,"get_from_addr":"fd00::..","amount":0.200,"source":"community"}.
+ * Riempie g_target_addr e g_status_amount_wh; ritorna false se manca l'indirizzo
+ * del donatore (allora il nodo lascia decidere al watchdog). */
+static bool
+parse_status(const char *p, int len)
+{
+  const char *a, *am;
+  int rem, j;
+
+  g_target_addr[0] = '\0';
+  g_status_amount_wh = 0;
+
+  a = find_after(p, len, "\"get_from_addr\":\"");
+  if(a == NULL) {
+    return false;
+  }
+  rem = len - (int)(a - p);
+  j = 0;
+  while(j < rem && a[j] != '"' && j < (int)sizeof(g_target_addr) - 1) {
+    g_target_addr[j] = a[j];
+    j++;
+  }
+  g_target_addr[j] = '\0';
+  if(j == 0) {
+    return false;   /* indirizzo vuoto: donatore sconosciuto lato cloud */
+  }
+  am = find_after(p, len, "\"amount\":");
+  if(am != NULL) {
+    g_status_amount_wh = parse_kwh_wh(am, len - (int)(am - p));
+  }
+  return true;
+}
+/*---------------------------------------------------------------------------*/
 /* Handler eventi MQTT (invocato dal core in modo asincrono).                 */
 static void
 mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
@@ -423,10 +485,24 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
     process_poll(&prosumer_process);
     break;
 
-  case MQTT_EVENT_PUBLISH:
-    /* Fase 2/3: messaggi in arrivo su topic sottoscritti (community/price,
-     * community/<id>/status). Per la Fase 1.4 (sola telemetria) si ignorano. */
+  case MQTT_EVENT_PUBLISH: {
+    /* Fase 3 — comando della cloud su community/<id>/status: il nodo è
+     * esecutore-client e contatta il donatore indicato (GET /surplus + POST
+     * /allocate). Reagisce solo al PROPRIO topic di status. */
+    mqtt_message_t *msg = (mqtt_message_t *)data;
+    if(msg != NULL && strcmp(msg->topic, status_topic) == 0) {
+      slots_since_status = 0;   /* la cloud è viva → resetta il watchdog */
+      if(parse_status((const char *)msg->payload_chunk, (int)msg->payload_length)
+         && !negotiating) {
+        g_have_target = true;   /* negozia verso l'indirizzo indicato */
+        g_deficit_wh = g_status_amount_wh > 0 ? g_status_amount_wh : last_net_wh;
+        negotiating = true;
+        printf("MQTT status: contatta %s per %d Wh\n", g_target_addr, g_deficit_wh);
+        process_poll(&negotiate_process);
+      }
+    }
     break;
+  }
 
   case MQTT_EVENT_SUBACK:
   case MQTT_EVENT_UNSUBACK:
@@ -451,6 +527,7 @@ PROCESS_THREAD(prosumer_process, ev, data)
 
   snprintf(client_id, BUFFER_SIZE, "prosumer-%u", node_num);
   snprintf(pub_topic, BUFFER_SIZE, "community/%u/telemetry", node_num);
+  snprintf(status_topic, BUFFER_SIZE, "community/%u/status", node_num);
 
   printf("avvio: node_id=%u -> idx=%u node=%u (N_NODES=%u, N_SLOTS=%u)\n",
          (unsigned)node_id, idx, node_num, (unsigned)N_NODES, (unsigned)N_SLOTS);
@@ -502,13 +579,27 @@ PROCESS_THREAD(prosumer_process, ev, data)
             process_poll(&register_process);
           }
         }
+        /* Fase 3: sottoscrizione (una volta) al canale di comando della cloud. */
+        if(registered && !subscribed && mqtt_ready(&conn)) {
+          mqtt_subscribe(&conn, NULL, status_topic, MQTT_QOS_LEVEL_1);
+          subscribed = true;
+          printf("MQTT: subscribe %s\n", status_topic);
+        }
         /* Una telemetria per slot: pubblica e avanza il tempo simulato. */
         if(etimer_expired(&pub_timer)) {
           if(mqtt_ready(&conn)) {
             publish_telemetry();
-            /* 2.3: previsto in deficit → negozia energia con un vicino. */
-            if(last_net_wh > EPS_WH && !negotiating) {
+            /* Fase 3 — la negoziazione è guidata dalla cloud (community/<id>/status,
+             * gestito in mqtt_event). Fallback P2P autonomo: se non arriva un comando
+             * dalla cloud da WATCHDOG_SLOTS slot ed il nodo è in deficit, rinegozia
+             * da solo iterando la neighbor table (logica 2.3). */
+            slots_since_status++;
+            if(last_net_wh > EPS_WH && !negotiating &&
+               slots_since_status > WATCHDOG_SLOTS) {
+              printf("watchdog: nessun comando cloud da %d slot -> fallback autonomo\n",
+                     slots_since_status);
               g_deficit_wh = last_net_wh;
+              g_have_target = false;   /* modalità autonoma (neighbor table) */
               negotiating = true;
               process_poll(&negotiate_process);
             }
@@ -534,18 +625,21 @@ PROCESS_THREAD(prosumer_process, ev, data)
   PROCESS_END();
 }
 /*---------------------------------------------------------------------------*/
-/* Fase 2.3 — CoAP client: quando il main lo sveglia (process_poll) perché il
- * nodo è in deficit, interroga i vicini con GET /surplus (CON) e, al primo che
- * offre energia, invia POST /allocate (CON) per chiedere min(deficit,surplus).
- * Logica/buffer in variabili static: i protothread non preservano lo stack. */
+/* Fase 3 — CoAP client di negoziazione, in DUE modalità (svegliato da
+ * process_poll):
+ *   - cloud-directed (g_have_target=true): contatta l'indirizzo del donatore
+ *     indicato dalla cloud in community/<id>/status;
+ *   - fallback autonomo (g_have_target=false, logica 2.3): se la cloud tace
+ *     (watchdog), itera la neighbor table RPL e cerca un donatore tra i vicini.
+ * In entrambi i casi: GET /surplus (CON) e, al primo con surplus>0, POST
+ * /allocate (CON, min(deficit,surplus)). Buffer in static: i protothread non
+ * preservano lo stack tra i COAP_BLOCKING_REQUEST. */
 PROCESS_THREAD(negotiate_process, ev, data)
 {
-  /* Snapshot dei vicini PRIMA delle richieste bloccanti: COAP_BLOCKING_REQUEST
-   * cede il controllo e la neighbor table potrebbe cambiare nel frattempo, quindi
-   * non si itera la tabella tenendo un puntatore vivo tra una GET e l'altra. */
   static coap_endpoint_t peers[MAX_PEERS];
   static coap_message_t request[1];
   static char ep_str[CONFIG_IP_ADDR_STR_LEN];
+  static char target_uri[CONFIG_IP_ADDR_STR_LEN + 16];
   static char body[48];
   static char s_amount[12];
   static uip_ds6_nbr_t *nbr;
@@ -563,28 +657,41 @@ PROCESS_THREAD(negotiate_process, ev, data)
   while(1) {
     PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_POLL);
 
-    printf("CoAP client: deficit %d Wh -> interrogo i vicini (neighbor table RPL)\n",
-           g_deficit_wh);
-
-    /* 1) Scansione (non bloccante) della neighbor table → endpoint dei peer. */
     npeers = 0;
-    defrt = uip_ds6_defrt_choose();   /* il default router (BR/parent) non è un peer */
-    for(nbr = uip_ds6_nbr_head(); nbr != NULL && npeers < MAX_PEERS;
-        nbr = uip_ds6_nbr_next(nbr)) {
-      na = uip_ds6_nbr_get_ipaddr(nbr);
-      if(na == NULL) {
-        continue;
+    if(g_have_target) {
+      /* Cloud-directed: un solo peer, l'indirizzo indicato dalla cloud. */
+      snprintf(target_uri, sizeof(target_uri), "coap://[%s]", g_target_addr);
+      if(coap_endpoint_parse(target_uri, strlen(target_uri), &peers[0]) != 0) {
+        npeers = 1;
+        printf("CoAP client (cloud-directed): deficit %d Wh -> contatto %s\n",
+               g_deficit_wh, g_target_addr);
+      } else {
+        printf("CoAP client: indirizzo target non valido (%s)\n", g_target_addr);
       }
-      if(defrt != NULL && uip_ipaddr_cmp(na, defrt)) {
-        continue;   /* salta il border router / parent RPL */
+    } else {
+      /* Fallback autonomo (2.3): snapshot della neighbor table RPL, saltando il
+       * default router (BR/parent). Snapshot PRIMA delle richieste bloccanti
+       * (COAP_BLOCKING_REQUEST cede il controllo → niente iteratore vivo). */
+      printf("CoAP client (fallback autonomo): deficit %d Wh -> neighbor table RPL\n",
+             g_deficit_wh);
+      defrt = uip_ds6_defrt_choose();
+      for(nbr = uip_ds6_nbr_head(); nbr != NULL && npeers < MAX_PEERS;
+          nbr = uip_ds6_nbr_next(nbr)) {
+        na = uip_ds6_nbr_get_ipaddr(nbr);
+        if(na == NULL) {
+          continue;
+        }
+        if(defrt != NULL && uip_ipaddr_cmp(na, defrt)) {
+          continue;
+        }
+        if(peer_global_from_nbr(&peers[npeers], na)) {
+          npeers++;
+        }
       }
-      if(peer_global_from_nbr(&peers[npeers], na)) {
-        npeers++;
-      }
+      printf("CoAP client: %d vicino/i candidato/i nella neighbor table\n", npeers);
     }
-    printf("CoAP client: %d vicino/i candidato/i nella neighbor table\n", npeers);
 
-    /* 2) Interroga i peer e alloca dal primo donatore con surplus. */
+    /* Interroga i peer e alloca dal primo donatore con surplus (comune). */
     done = false;
     for(pi = 0; pi < npeers && !done; pi++) {
       coap_endpoint_snprint(ep_str, sizeof(ep_str), &peers[pi]);
@@ -595,7 +702,7 @@ PROCESS_THREAD(negotiate_process, ev, data)
       COAP_BLOCKING_REQUEST(&peers[pi], request, client_surplus_handler);
 
       if(!g_surplus_valid || g_peer_surplus_wh <= 0) {
-        continue;   /* vicino assente o senza surplus: prova il prossimo */
+        continue;   /* donatore assente o senza surplus: prova il prossimo */
       }
 
       /* Richiedo min(deficit, surplus) al donatore. `from` = ultimo byte dell'IID
@@ -616,8 +723,9 @@ PROCESS_THREAD(negotiate_process, ev, data)
     }
 
     if(!done) {
-      printf("CoAP client: nessun vicino con surplus -> deficit a carico rete\n");
+      printf("CoAP client: nessun donatore con surplus -> deficit a carico rete\n");
     }
+    g_have_target = false;   /* consuma l'eventuale target cloud-directed */
     negotiating = false;
   }
 

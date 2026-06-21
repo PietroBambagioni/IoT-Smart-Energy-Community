@@ -212,7 +212,9 @@ Sono "congelati" così le due persone (A/B) lavorano in parallelo contro la stes
   contatore monotòno per nodo → base del **PDR** (packet delivery ratio).
 - `community/price` (cloud→nodi): innesco del burst nello scenario di congestione.
 - `community/<id>/status` (cloud→nodo): **canale di comando del matching** (Fase 3) — la cloud dice al
-  nodo *chi* contattare e *quanto* (`{get_from,amount,source}`); il nodo esegue `GET /surplus`+`POST /allocate`.
+  nodo *chi* contattare e *quanto* (`{get_from, get_from_addr, amount, source}`, con `get_from_addr` =
+  indirizzo IPv6 **reale** del donatore appreso dalla registrazione CoAP); il nodo esegue
+  `GET /surplus`+`POST /allocate` verso quell'indirizzo.
 
 **Risorse CoAP del nodo (server):** `/surplus` (GET, Observable), `/soc` (GET), `/allocate` (POST,
 CON), `/source` (PUT, CON → LED). **Cloud (server):** `/registry` (POST). Il nodo è anche **client**:

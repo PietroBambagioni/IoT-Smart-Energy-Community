@@ -2,6 +2,7 @@ package com.comunita;
 
 import com.comunita.cli.Cli;
 import com.comunita.coap.CommandClient;
+import com.comunita.coap.NodeAddressRegistry;
 import com.comunita.coap.RegistryResource;
 import com.comunita.control.ControlLogic;
 import com.comunita.control.ControlLoop;
@@ -57,16 +58,20 @@ public final class App {
                 db);
         ingest.start();
 
+        // Fase 3: directory in-memory id-nodo → indirizzo IPv6 reale, appresa dalla
+        // registrazione CoAP; serve a dire al richiedente l'indirizzo del donatore.
+        NodeAddressRegistry addresses = new NodeAddressRegistry();
+
         CoapServer coap = startCoapServer(
                 cfg.str("coap", "bind_address"),
                 cfg.integer("coap", "port"),
-                db);
+                db, addresses);
 
         // Fase 3.7: ciclo closed-loop misura→matching→attuazione→persistenza.
         ControlLogic logic = new ControlLogic();
         logic.setPolicy(Policy.valueOf(cfg.str("control", "policy")));
         Dispatcher dispatcher = new Dispatcher(
-                ingest, new CommandClient(cfg.str("coap", "node_prefix")));
+                ingest, new CommandClient(cfg.str("coap", "node_prefix")), addresses);
         ControlLoop loop = new ControlLoop(
                 db, logic, dispatcher, cfg.integer("control", "stale_timeout_s"));
 
@@ -103,7 +108,8 @@ public final class App {
     /* CoapServer Californium legato all'indirizzo IPv6 lato tun (§1.3): solo così
      * i nodi raggiungono /registry. Endpoint esplicito sull'address configurato
      * invece del bind di default su tutte le interfacce. */
-    private static CoapServer startCoapServer(String bindAddr, int port, Db db)
+    private static CoapServer startCoapServer(String bindAddr, int port, Db db,
+                                              NodeAddressRegistry addresses)
             throws Exception {
         Configuration coapCfg = Configuration.getStandard();
         CoapEndpoint endpoint = new CoapEndpoint.Builder()
@@ -114,7 +120,7 @@ public final class App {
 
         CoapServer server = new CoapServer(coapCfg);
         server.addEndpoint(endpoint);
-        server.add(new RegistryResource(db));
+        server.add(new RegistryResource(db, addresses));
         server.start();
         System.out.printf("CoAP server: /registry su [%s]:%d%n", bindAddr, port);
         return server;

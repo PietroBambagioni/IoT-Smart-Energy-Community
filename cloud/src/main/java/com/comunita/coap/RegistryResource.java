@@ -18,11 +18,13 @@ import org.eclipse.californium.core.server.resources.CoapExchange;
 public final class RegistryResource extends CoapResource {
 
     private final Db db;
+    private final NodeAddressRegistry addresses;
     private final ObjectMapper json = new ObjectMapper();
 
-    public RegistryResource(Db db) {
+    public RegistryResource(Db db, NodeAddressRegistry addresses) {
         super("registry");
         this.db = db;
+        this.addresses = addresses;
         getAttributes().setTitle("Device registry (mirror CoAP §4.1)");
     }
 
@@ -31,7 +33,12 @@ public final class RegistryResource extends CoapResource {
         try {
             Device d = json.readValue(exchange.getRequestPayload(), Device.class);
             db.upsertDevice(d);
-            System.out.printf("registry CoAP <- node=%d type=%s%n", d.node, d.type);
+            // Fase 3: impara l'indirizzo IPv6 REALE del nodo dal source address del
+            // POST (portabile: niente convenzione Cooja) → mappa id→indirizzo, usata
+            // per dire al richiedente l'indirizzo del donatore (community/<id>/status).
+            String src = exchange.getSourceAddress().getHostAddress();
+            addresses.put(d.node, src);
+            System.out.printf("registry CoAP <- node=%d type=%s addr=%s%n", d.node, d.type, src);
             exchange.respond(ResponseCode.CREATED);
         } catch (Exception e) {
             System.err.println("RegistryResource: payload scartato: " + e.getMessage());

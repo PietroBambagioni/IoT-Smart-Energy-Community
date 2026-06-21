@@ -67,11 +67,13 @@ public final class MqttIngest implements MqttCallback {
      * ricezione, esegue GET /surplus + POST /allocate verso `getFrom` (resta client
      * CoAP). QoS 1: comando, più affidabile della telemetria (QoS 0).
      */
-    public void publishStatus(int node, int getFrom, double amount) throws MqttException {
+    public void publishStatus(int node, int getFrom, String getFromAddr, double amount)
+            throws MqttException {
         String topic = "community/" + node + "/status";
+        String addr = getFromAddr == null ? "" : getFromAddr;
         String payload = String.format(Locale.US,
-                "{\"get_from\":%d,\"amount\":%.3f,\"source\":\"community\"}",
-                getFrom, amount);
+                "{\"get_from\":%d,\"get_from_addr\":\"%s\",\"amount\":%.3f,\"source\":\"community\"}",
+                getFrom, addr, amount);
         client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
         System.out.printf("status -> %s %s%n", topic, payload);
     }

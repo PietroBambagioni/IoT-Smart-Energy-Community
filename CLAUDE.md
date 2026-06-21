@@ -107,7 +107,7 @@ Tre piani che comunicano attraverso il `tun` del border router (`tunslip6`, pref
 
 Questi non vanno cambiati unilateralmente: A e B implementano i due lati contro lo stesso contratto.
 
-**Topic MQTT**: `community/registry` (nodo→cloud, boot), `community/<id>/telemetry` (nodo→cloud, periodica, contiene `seq` = contatore monotòno per nodo, base del PDR), `community/price` (cloud→nodi, innesco burst scenario 1), `community/<id>/status` (cloud→nodo, opzionale).
+**Topic MQTT**: `community/registry` (nodo→cloud, boot), `community/<id>/telemetry` (nodo→cloud, periodica, contiene `seq` = contatore monotòno per nodo, base del PDR), `community/price` (cloud→nodi, innesco burst scenario 1), `community/<id>/status` (cloud→nodo: `get_from`+`get_from_addr`+`amount` — comando di matching, il nodo contatta il donatore all'indirizzo dato; fallback autonomo se la cloud tace).
 
 **Risorse CoAP nodo (server)**: `/surplus` (GET, Observable, `>0` offre/`<0` chiede), `/soc` (GET), `/allocate` (POST, **CON**), `/source` (PUT, **CON** → LED). **Cloud (server)**: `/registry` (POST). Il nodo è anche **client**: in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 

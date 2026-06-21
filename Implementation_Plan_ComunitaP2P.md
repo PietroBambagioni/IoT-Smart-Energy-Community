@@ -218,7 +218,7 @@ Queste specifiche sono il "contratto" condiviso fra A e B: si fissano **ora** pe
 | `community/registry` | nodo → cloud | `{"node":1,"type":"prosumer","cap_kwp":1.68,"res":["/surplus","/soc","/allocate","/source"],"proto":["mqtt","coap"]}` | una volta al boot |
 | `community/<id>/telemetry` | nodo → cloud | `{"node":1,"ts":<sim>,"gen":0.42,"cons":0.31,"net":-0.11,"soc":0.65,"cls":"surplus","seq":102}` | periodica |
 | `community/price` | cloud → nodi | `{"price":0.18,"ts":<sim>}` | broadcast; usato per il burst dello scenario 1 |
-| `community/<id>/status` | cloud → nodo | `{"get_from":3,"amount":0.2,"source":"community"}` | **canale di comando del matching** (Fase 3): la cloud istruisce il nodo richiedente su *chi* contattare e *quanto*; il nodo esegue `GET /surplus`+`POST /allocate` verso il donatore |
+| `community/<id>/status` | cloud → nodo | `{"get_from":3,"get_from_addr":"fd00::...","amount":0.2,"source":"community"}` | **canale di comando del matching** (Fase 3): la cloud istruisce il richiedente su *chi* contattare (`get_from`=id, `get_from_addr`=indirizzo IPv6 **reale** del donatore, appreso dalla registrazione CoAP) e *quanto*; il nodo esegue `GET /surplus`+`POST /allocate` verso quell'indirizzo |
 
 `seq` è un **contatore monotòno per nodo** (riparte da 0 al boot) → base per il PDR.
 
