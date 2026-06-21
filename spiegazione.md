@@ -22,9 +22,11 @@
 6. Cosa abbiamo **fatto** (Fasi 1.1–1.6)
 7. Cosa stiamo facendo **adesso** (1.7 + avvio Fase 2)
 8. Cosa **faremo** (Fasi 2–5)
-9. Le decisioni chiave (e il perché)
-10. Mappa requisiti del bando → dove sono soddisfatti
-11. Glossario rapido
+9. Approfondimento: `prosumer.c` funzione per funzione
+10. Cloud Application, Control Logic, CLI e bottone (Fase 3)
+11. Le decisioni chiave (e il perché)
+12. Mappa requisiti del bando → dove sono soddisfatti
+13. Glossario rapido
 
 ---
 
@@ -157,6 +159,27 @@ puntuale (CON + Observe). Inoltre CoAP deve essere **sia server sia client** sul
   → **attua** sugli attuatori (comandi `/allocate`, `/source`). "Closed-loop" = l'output (attuazione)
   dipende dall'input misurato, in un anello continuo.
 - **Grafana**: dashboard web sui dati in MySQL (pannelli con/senza adattamento per gli stress test).
+
+### 3.9 Il LED e le tre sorgenti energetiche
+Il **LED** non è solo una lucina: è la **spia visiva della sorgente da cui il nodo sta attingendo
+energia** in quel momento. La risorsa CoAP `/source` (PUT, CON) imposta la sorgente attiva e, di
+riflesso, il colore del LED (`prosumer_set_source` → `leds_set`). Un prosumer in deficit ha tre
+"rubinetti" da cui coprire il fabbisogno, ed è la control logic della cloud (o il **bottone** come
+override locale, Fase 3) a deciderlo:
+
+- **`grid` → ROSSO** — *rete elettrica nazionale*. Opzione di ripiego: il nodo **compra** energia dal
+  gestore esterno. È lo stato "peggiore" per il progetto — costa di più, non è autoconsumo, è il
+  deficit che la comunità **non** è riuscita a coprire al suo interno (massima dipendenza esterna).
+- **`community` → VERDE** — *scambio peer-to-peer*. Il nodo è alimentato dal **surplus di un vicino**,
+  esito di una negoziazione CoAP (`GET /surplus` + `POST /allocate`) andata a buon fine. È lo stato
+  **ideale**: l'energia resta dentro la comunità (massimizza la self-consumption, l'obiettivo "buono").
+- **`battery` → GIALLO** — *accumulo locale*. Il nodo si auto-alimenta dalla propria batteria (lo SoC
+  esposto da `/soc`). Stato intermedio: autonomo, ma consuma una riserva finita.
+
+In altre parole il LED rende **osservabile a occhio** la chiusura del control loop durante la demo:
+previsione del deficit (ML) → negoziazione (CoAP) → la cloud attua la sorgente (`PUT /source`) → il
+colore conferma la decisione (verde se la comunità ha coperto il fabbisogno, rosso se si è dovuto
+ricorrere alla rete, giallo se si è usato l'accumulo).
 
 ---
 
@@ -303,7 +326,193 @@ prima** dell'esame.
 
 ---
 
-## 9. Le decisioni chiave (e il perché)
+## 9. Approfondimento: `prosumer.c` funzione per funzione
+
+> Il firmware di un nodo vive (quasi) tutto in `firmware/prosumer/prosumer.c`. Qui c'è la mappa
+> **funzione per funzione**, raggruppata per ruolo, così sai cosa fa ogni pezzo e dove mettere le mani.
+> Le risorse CoAP (`/surplus`, `/soc`, `/allocate`, `/source`) stanno invece nei file separati di
+> `resources/` (vedi §5); `prosumer.c` le *attiva* e ne ospita lo *stato*.
+
+### 9.1 I tre processi (protothread)
+Contiki è a **eventi cooperativi**: ogni `PROCESS` sta fermo finché non riceve un evento. Qui ce ne sono
+tre, dichiarati in `AUTOSTART_PROCESSES`:
+
+- **`prosumer_process`** — il **main**. Al boot: mappa `node_id` Cooja → indice dati (`idx`) e id logico
+  (`node_num`), attiva le 4 risorse CoAP (`coap_activate_resource`), accende il LED di default (ROSSO/grid),
+  registra il client MQTT. Poi gira la **macchina a stati** (`INIT → NET_OK → CONNECTING → CONNECTED`,
+  + `DISCONNECTED`) su un `etimer` da 0,5 s. In stato `CONNECTED`, a ogni slot (ogni 2 s di sim):
+  pubblica la telemetria, avanza lo slot, notifica gli observer di `/surplus`, e — **solo oggi** (Fase 2.3,
+  cambierà in Fase 3, vedi §10) — se è in deficit sveglia il negoziatore.
+- **`negotiate_process`** — il **client CoAP di negoziazione**. Dorme su `PROCESS_WAIT_EVENT_UNTIL(POLL)`;
+  quando il main lo sveglia (`process_poll`), itera i vicini `1..N_NODES`, fa `GET /surplus` (CON) e al
+  primo con surplus>0 manda `POST /allocate` (CON, `min(deficit,surplus)`), poi `break`. È bloccante
+  (`COAP_BLOCKING_REQUEST`) → sta in un process separato per non congelare la macchina a stati MQTT.
+- **`register_process`** — la **registrazione CoAP** verso la cloud. One-shot al boot: svegliato da
+  `process_poll`, fa `POST /registry` (CON) a `coap://[fd00::1]:5683`. Anche questo bloccante → process a sé.
+
+### 9.2 Helper di dati e formattazione
+- **`classify(net_wh)`** — dato il net in Wh, ritorna la classe a soglia: `< -ε` → `"surplus"`, `> +ε` →
+  `"deficit"`, altrimenti `"neutro"` (ε = `EPS_WH` = 50 Wh). È il **placeholder** che in Fase 3 sarà
+  sostituito dall'output di `model.h` (la decisione ML a bordo).
+- **`fmt_kwh(buf,len,kwh)`** — converte un `float` in kWh nella stringa `"S.mmm"` (3 decimali) con
+  **aritmetica intera** (moltiplica per 1000, arrotonda, formatta interi). Serve a **non usare il `printf`
+  di float**, non portabile/oneroso sui mote. È la convenzione di encoding di tutti i valori numerici.
+- **`parse_kwh_wh(s,len)`** — l'**inverso** di `fmt_kwh`: da `"S.mmm"` a **Wh interi**. Tollera payload
+  non terminati da `\0` (usa `len`), ferma ai 3 decimali, normalizza a millesimi. Usato dal client CoAP
+  per leggere il `/surplus` di un vicino.
+
+### 9.3 API per le risorse CoAP (lo stato del nodo)
+Sono le funzioni che le risorse in `resources/` chiamano via `prosumer-app.h` (lo stato vive qui, le
+risorse sono solo il "canale"):
+- **`prosumer_surplus_str(buf,len)`** — scrive il surplus corrente (`gen − cons`) come kWh. La legge
+  `res-surplus.c` nel GET handler.
+- **`prosumer_soc_str(buf,len)`** — lo SoC (oggi placeholder `0.50`; batteria reale in Fase 3). La legge
+  `res-soc.c`.
+- **`prosumer_source()` / `prosumer_set_source(src)`** — leggono/impostano la **sorgente attiva** e, in
+  `set`, accendono il **LED** corrispondente (grid→ROSSO, community→VERDE, battery→GIALLO); valore non
+  valido → ritorna 0 (la risorsa risponde `4.00`). È l'attuatore chiamato dal PUT di `res-source.c`.
+- **`prosumer_on_allocate(from,to,amount)`** — callback invocata dal POST di `res-allocate.c` quando
+  arriva una richiesta di scambio; oggi logga (in Fase 3 aggiornerà lo stato energetico/batteria).
+
+### 9.4 Funzioni MQTT
+- **`have_connectivity()`** — vero se il nodo ha un **indirizzo IPv6 globale preferito** *e* una **default
+  route** (cioè la rete RPL/6LoWPAN è salita). Gate prima di ogni operazione MQTT.
+- **`publish_telemetry()`** — costruisce il JSON §4.1 (`node,ts,gen,cons,net,soc,cls,seq`) con `fmt_kwh` e
+  lo pubblica su `community/<id>/telemetry` (QoS 0). Memorizza `last_net_wh` (per l'innesco negoziazione) e
+  incrementa `seq` **solo se** il messaggio è stato accodato (così il PDR resta coerente).
+- **`build_registry_json(buf,len)`** — produce il payload di **registrazione** §4.1
+  (`node,type,cap_kwp,res[],proto[]`). È **condiviso**: lo usano sia la registrazione MQTT sia quella CoAP,
+  unica fonte di verità del JSON.
+- **`publish_registry()`** — pubblica una volta il registry su `community/registry` e alza il flag
+  `registered`.
+- **`mqtt_event(...)`** — handler asincrono degli eventi MQTT: su `CONNECTED` passa a `STATE_CONNECTED` e
+  avvia il `pub_timer`; su `DISCONNECTED` sveglia il main per riconnettere; il ramo `PUBLISH` (messaggi in
+  arrivo) è **dove in Fase 3 si gestiranno `community/price` e `community/<id>/status`** (oggi ignorati).
+
+### 9.5 Funzioni CoAP client + handler di risposta
+- **`build_peer_ep(ep,pid)`** — costruisce l'**endpoint CoAP di un vicino**: copia il **mio** prefisso /64
+  e sovrascrive l'IID con la convenzione Cooja `fd00::20p:p:p:p`. Nessun accoppiamento con la cloud → la
+  negoziazione è autonoma. (Gotcha noto: se i link-layer cambiano, l'IID va adattato — il log stampa
+  l'endpoint per verificarlo.)
+- **`client_surplus_handler(resp)`** — risposta alla `GET /surplus`: estrae il payload, lo converte con
+  `parse_kwh_wh` in `g_peer_surplus_wh`, alza `g_surplus_valid`. Su `resp==NULL` = timeout (vicino assente).
+- **`client_allocate_handler(resp)`** — risposta alla `POST /allocate`: logga il codice CoAP (o timeout).
+- **`client_register_handler(resp)`** — risposta alla `POST /registry` verso la cloud (o timeout = cloud
+  non raggiungibile).
+
+> **Nota sui `static` e le globali `g_*`:** i protothread di Contiki **non preservano lo stack** tra i
+> context switch, quindi le variabili che devono sopravvivere a un `PROCESS_WAIT`/`COAP_BLOCKING_REQUEST`
+> sono dichiarate `static` (dentro i process) o globali (`g_deficit_wh`, `g_peer_surplus_wh`, …, per passare
+> dati tra il main e il negoziatore). Non è uno stile sciatto: è **obbligatorio** in questo modello.
+
+---
+
+## 10. Cloud Application, Control Logic, CLI e bottone (Fase 3)
+
+> Questa sezione fissa le **decisioni di architettura della Fase 3** (control logic + governo del sistema),
+> prese discutendo il design ma **non ancora implementate**. Sono il riferimento per quando si scriverà
+> `cloud/.../control/ControlLogic.java`, `Cli.java` e la logica del bottone sul nodo.
+
+### 10.1 La logica closed-loop (cos'è e perché)
+Il bando chiede *"control logic closed-loop sugli attuatori"*. **Closed-loop (anello chiuso)** significa
+che l'**uscita** (i comandi agli attuatori) dipende dall'**ingresso misurato** (i dati dei sensori), in un
+ciclo continuo: l'attuazione cambia lo stato fisico, che alla misura successiva **rientra** nella decisione.
+Mappato sul nostro sistema:
+
+- **"Sensori"** = la **telemetria** che ogni nodo pubblica via MQTT (`gen, cons, net, soc, cls, seq`) →
+  tabella `measurements`. È lo stato energetico letto dal campo.
+- **"Attuatori"** = `/source` (sorgente attiva → **LED**) e l'allocazione `/allocate`; lo stato attuato è
+  tracciato in `actuators`.
+- **"Control logic"** = un **ciclo periodico** nella Cloud App (`ControlLogic`) che a ogni tick:
+
+```
+① LEGGI (sensori)   → query MySQL: ultima misura per nodo (net, surplus, soc); scarta i nodi "stale".
+② CLASSIFICA        → surplus>+ε = DONATORE | deficit<−ε = RICHIEDENTE | else NEUTRO.
+③ DECIDI (greedy)   → donatori ordinati per surplus DESC, richiedenti per deficit DESC;
+                       per ogni richiedente R, finché ha deficit e ci sono donatori:
+                         D = prossimo donatore;  q = min(surplus_residuo(D), deficit_residuo(R));
+                         registra (D→R, q); scala i residui.
+④ ATTUA (1+ attuatori)
+      per ogni (D→R,q):  community/R/status = {get_from:D, amount:q}  +  PUT /source(R)="community" (LED verde)
+      per ogni R scoperto: PUT /source(R)="grid"  (LED rosso, rete = backstop)
+      aggiorna actuators.
+⑤ RIPETI            → al tick dopo la NUOVA telemetria riflette lo stato attuato → torna a ①.
+```
+
+L'anello si chiude al passo ⑤: non è un comando "sparato una volta", è un controllo che **insegue** lo
+stato della comunità. Un singolo tick può toccare **più attuatori** (più nodi messi VERDE/ROSSO insieme) →
+è il *"modifica uno o più attuatori in base ai dati dei sensori"* del bando.
+
+### 10.2 Architettura decisa: matching **solo nella cloud**, nodo **esecutore-client**
+Convivono due livelli, con ruoli netti (decisi e **non** da re-litigare):
+
+- **Nodo** — resta **semplice**. È **server CoAP** (`/surplus,/soc,/allocate,/source`) ed è **client CoAP**
+  perché, su istruzione della cloud, esegue `GET /surplus` + `POST /allocate` verso il donatore indicato.
+  *Non* decide più da solo chi contattare.
+- **Cloud (`ControlLogic`)** — ha la **vista globale** (tutti i surplus/deficit in `measurements`) e fa il
+  **matching greedy** (§10.1, passo ③). Poi **istruisce** il nodo richiedente via il topic
+  **`community/<id>/status`** (che da "opzionale" diventa il **canale di comando** del matching): la cloud
+  dice *chi* contattare e *quanto*, il nodo **esegue** la chiamata CoAP.
+
+Flusso completo: telemetria (MQTT) → la cloud vede tutto → greedy → `community/R/status = {get_from:D,
+amount:q}` → **il nodo R** fa `GET /surplus` su D + `POST /allocate` (← qui il nodo è **client CoAP**) →
+`PUT /source` = `community` → LED verde.
+
+**Conseguenza sul codice esistente:** il `negotiate_process` (2.3) **non si butta** — cambia solo il
+*trigger*: oggi parte da solo quando `last_net_wh > EPS` (il nodo decide); in Fase 3 partirà alla ricezione
+di `community/<id>/status` (decide la cloud, parametri nel messaggio). Sparisce il loop "itera i vicini e
+scegli" → il nodo si **semplifica** (niente più guard `negotiating` contro i timeout a catena).
+
+### 10.3 Cosa fa la Cloud Application (le 5 responsabilità)
+1. **Ingest telemetria** (✅ fatto): `MqttIngest` → `measurements`. La "vista".
+2. **Directory dispositivi** (✅ fatto): `RegistryResource` + registry MQTT → `devices`.
+3. **Control logic closed-loop** (Fase 3): legge → matching greedy → attua (§10.1). Il cuore obbligatorio.
+4. **CLI** (Fase 3): l'utente governa il sistema a runtime (§10.4).
+5. **Metriche** (Fase 4): durante gli stress test calcola latenza/PDR/import/self-consumption → `metrics`.
+
+Sintesi: la cloud **osserva** (MQTT→MySQL), **decide** (matching), **comanda** (CoAP/MQTT→attuatori),
+**si fa guidare** (CLI) e **si misura** (metrics). Il nodo è "stupido e autonomo"; la cloud è "intelligente
+e globale".
+
+### 10.4 Input utente via CLI (il minimo che soddisfa il bando)
+Il bando vuole che **un comando utente cambi la logica applicativa live**. Bastano 2–3 comandi (picocli),
+**non** una CLI ricca:
+- **`set-policy <fairness|soc>`** — cambia il **criterio di ordinamento** del matching (passo ③): stessi
+  dati in ingresso, **allocazione diversa** in uscita. È il "vero" requisito input-utente.
+- **`set-price <valore>`** — pubblica su `community/price`: serve **doppio**, è input utente *e* innesca lo
+  scenario di congestione della Fase 4 (i nodi reagiscono al prezzo).
+- **`status`** — stampa `devices` + ultimo stato/sorgente di ogni nodo (read-only, comodo per la demo).
+- *(opzionale)* **`island <node> on|off`** — forza un nodo a staccarsi (utile per lo scenario "guasto").
+
+### 10.5 Il bottone (override locale sul nodo)
+Il **bottone** è sul *nodo* (Contiki `button-hal`) ed è un **override locale**: serve a far *disobbedire* il
+nodo alla cloud, dimostrandone l'autonomia. Semantica scelta (una, semplice, **visibile**):
+
+> **Bottone = toggle "islanding".** Pressione → il nodo si isola: ignora le offerte della comunità, si
+> auto-alimenta (batteria→rete) e **forza il LED** localmente sovrascrivendo i `PUT /source` della cloud.
+> Pressione di nuovo → rientra in comunità (torna a obbedire). Un flag `override` in telemetria fa sì che la
+> cloud lo **escluda dal matching** (passo ②).
+
+Perché questa: è **visiva** (il LED cambia subito → perfetta per la demo), è un **override reale** (il nodo
+disobbedisce → autonomia edge), e si **collega** allo scenario "guasto" della Fase 4 (un nodo isolato = una
+forma di intermittenza).
+
+### 10.6 Il tradeoff (e come si risolverebbe, senza implementarlo)
+Centralizzando la decisione nella cloud si **perde resilienza**: se la cloud è giù (o la rete verso il tun
+cade), il nodo **non negozia più da solo** — resta in attesa di un `community/<id>/status` che non arriva, e
+in deficit finisce sulla rete (ROSSO). Nel piano l'autonomia P2P era anche una bella storia per lo scenario
+"guasto".
+
+**Come si risolverebbe (non lo implementiamo ora):** tenere il `negotiate_process` come **fallback
+autonomo**. Cioè: il nodo aspetta l'istruzione della cloud per un tempo limitato (watchdog, es. 1–2 slot);
+se **scade senza comando** *e* il nodo è in deficit, riattiva la **vecchia logica 2.3** (itera i vicini in
+autonomia, best-effort a un salto). Si otterrebbe il meglio dei due mondi — matching ottimo quando la cloud
+c'è, sopravvivenza P2P quando non c'è — al costo di un timer e di un ramo `if`. Per la demo con 4 nodi e
+cloud controllata **non è necessario**: lo annotiamo come estensione difendibile, non come lavoro pianificato.
+
+---
+
+## 11. Le decisioni chiave (e il perché)
 
 - **Mote `cooja` (nativo), non Sky/Z1:** MQTT client + CoAP server + CoAP client insieme non entrano
   nella ROM/RAM di Sky (48 KB). Il mote `cooja` gira come libreria sull'host → niente limiti.
@@ -318,7 +527,7 @@ prima** dell'esame.
 
 ---
 
-## 10. Mappa requisiti del bando → dove sono soddisfatti
+## 12. Mappa requisiti del bando → dove sono soddisfatti
 
 | Requisito (bando) | Dove |
 |---|---|
@@ -336,7 +545,7 @@ prima** dell'esame.
 
 ---
 
-## 11. Glossario rapido
+## 13. Glossario rapido
 
 - **Prosumer:** utenza che produce e consuma energia.
 - **net-load:** consumo − generazione; >0 deficit, <0 surplus.

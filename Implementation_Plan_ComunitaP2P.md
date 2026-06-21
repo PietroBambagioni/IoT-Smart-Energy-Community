@@ -206,7 +206,7 @@ Queste specifiche sono il "contratto" condiviso fra A e B: si fissano **ora** pe
 | `community/registry` | nodo → cloud | `{"node":1,"type":"prosumer","cap_kwp":1.68,"res":["/surplus","/soc","/allocate","/source"],"proto":["mqtt","coap"]}` | una volta al boot |
 | `community/<id>/telemetry` | nodo → cloud | `{"node":1,"ts":<sim>,"gen":0.42,"cons":0.31,"net":-0.11,"soc":0.65,"cls":"surplus","seq":102}` | periodica |
 | `community/price` | cloud → nodi | `{"price":0.18,"ts":<sim>}` | broadcast; usato per il burst dello scenario 1 |
-| `community/<id>/status` | cloud → nodo | `{"role":"donor","source":"community"}` | opzionale, eco dello stato deciso |
+| `community/<id>/status` | cloud → nodo | `{"get_from":3,"amount":0.2,"source":"community"}` | **canale di comando del matching** (Fase 3): la cloud istruisce il nodo richiedente su *chi* contattare e *quanto*; il nodo esegue `GET /surplus`+`POST /allocate` verso il donatore |
 
 `seq` è un **contatore monotòno per nodo** (riparte da 0 al boot) → base per il PDR.
 
@@ -227,7 +227,7 @@ Queste specifiche sono il "contratto" condiviso fra A e B: si fissano **ora** pe
 |---|---|---|
 | `/registry` | POST | registrazione nodo (mirror CoAP della §4.1) |
 
-Il requisito "**CoAP sia server sia client**" è soddisfatto: ogni nodo *espone* `/surplus,/soc,/allocate,/source* e, in deficit, *interroga* il `/surplus` di un vicino e ne invoca `/allocate`. La cloud è client verso gli attuatori e server su `/registry`.
+Il requisito "**CoAP sia server sia client**" è soddisfatto: ogni nodo *espone* `/surplus,/soc,/allocate,/source* e, **su istruzione della cloud** (`community/<id>/status`, vedi §4.1 e le decisioni di Fase 3), *interroga* il `/surplus` di un vicino e ne invoca `/allocate` — il nodo resta quindi **client CoAP**. La cloud è client verso gli attuatori e server su `/registry`.
 
 ### 4.3 Schema messaggi e encoding
 
@@ -381,13 +381,32 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 
 ### Fase 3 — Control logic closed-loop + CLI + ML a bordo
 
+**Decisioni di architettura (congelate — non re-litigare).** Spiegazione estesa in `spiegazione.md` §10.
+
+- **Matching solo nella cloud.** La `ControlLogic` ha la vista globale (`measurements`) e fa un **greedy**:
+  donatori ordinati per surplus DESC, richiedenti per deficit DESC, alloca `min(S,D)` finché copre (supporta
+  **più donatori per richiedente**). *Niente ricerca "ottima"*: con 3–4 nodi è over-engineering non richiesto.
+- **Nodo esecutore-client, non più decisore autonomo.** La cloud istruisce il richiedente via
+  `community/<id>/status` (*chi* contattare, *quanto*); **il nodo esegue** `GET /surplus`+`POST /allocate`
+  verso il donatore → resta **client CoAP**. Il `negotiate_process` (2.3) non si butta: cambia solo il
+  *trigger* (da `last_net_wh>EPS` autonomo → ricezione di `community/<id>/status`).
+- **Backstop rete.** Deficit residuo non coperto dalla comunità → `PUT /source="grid"` (LED rosso) =
+  `grid_import` in `metrics`. Non è un fallimento: è la metrica "buona" da minimizzare.
+- **CLI minima** (soddisfa "input utente"): `set-policy <fairness|soc>` (cambia l'ordinamento del matching),
+  `set-price <v>` (pubblica `community/price`, innesca anche lo scenario 1), `status` (read-only).
+- **Bottone = toggle islanding** (override locale): il nodo si isola, forza il LED, flag `override` in
+  telemetria → la cloud lo esclude dal matching. Visivo per la demo + aggancio allo scenario "guasto".
+- **Tradeoff noto (non implementato):** centralizzare perde resilienza se la cloud è giù. *Estensione
+  difendibile, non pianificata:* watchdog sul nodo → se non arriva `status` entro 1–2 slot ed è in deficit,
+  riattiva la vecchia logica 2.3 come **fallback P2P autonomo**.
+
 | # | Task | Done quando |
 |---|---|---|
-| ❌ 3.1 | `ControlLogic.java`: partiziona donatori/richiedenti, calcola `min(S,D)` | allocazione corretta su dati sintetici |
-| ❌ 3.2 | Politiche di priorità: *fairness* (proporzionale al deficit), *reciprocità* (credito chi ha già ceduto), *SoC* | switch di policy cambia l'allocazione |
-| ❌ 3.3 | Invio comandi: `POST /allocate` + `PUT /source` agli attuatori (client CoAP) | LED dei nodi riflettono la sorgente decisa |
+| ❌ 3.1 | `ControlLogic.java`: partiziona donatori/richiedenti, **greedy** `min(S,D)` multi-donatore (ordine per surplus/deficit) | allocazione corretta su dati sintetici |
+| ❌ 3.2 | Politica di priorità commutabile via CLI (`fairness` proporzionale al deficit **o** `SoC`); reciprocità solo se avanza tempo | switch di policy cambia l'allocazione |
+| ❌ 3.3 | Invio comandi: `community/<id>/status` (→ il **nodo** fa `GET /surplus`+`POST /allocate`) + `PUT /source` agli attuatori | LED dei nodi riflettono la sorgente decisa |
 | ❌ 3.4 | Persistenza: aggiorna `actuators`, scrive `measurements`+`metrics` ad ogni ciclo | tabelle aggiornate per ciclo |
-| ❌ 3.5 | `Cli.java` (picocli): policy priorità, ruolo nodi, forza islanding, prezzo interno | comandi CLI modificano il comportamento live |
+| ❌ 3.5 | `Cli.java` (picocli): `set-policy <fairness\|soc>`, `set-price <v>`, `status` | comandi CLI modificano il comportamento live |
 | ❌ 3.6 | Integrazione `model.h` nel nodo: la **classe** è decisa a bordo e guida `/surplus` | `cls` in telemetria = output del modello |
 | ❌ 3.7 | Loop end-to-end: previsione → telemetria → matching → attuazione → DB → Grafana | un giro completo osservabile |
 
