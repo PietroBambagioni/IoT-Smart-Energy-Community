@@ -13,6 +13,7 @@ coap:
   bind_address: "fd00::1"
   port: 5683
   registry_path: "/registry"
+  node_prefix: "fd00::"      # IID Cooja: nodo N -> <prefix>20N:N:N:N (usa fd11:: se collisione prefisso, vedi guida 2.7)
 
 db:
   jdbc_url: "jdbc:mysql://localhost:3306/comunita"

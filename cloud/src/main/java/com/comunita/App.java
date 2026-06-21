@@ -1,6 +1,11 @@
 package com.comunita;
 
+import com.comunita.coap.CommandClient;
 import com.comunita.coap.RegistryResource;
+import com.comunita.control.ControlLogic;
+import com.comunita.control.ControlLoop;
+import com.comunita.control.Dispatcher;
+import com.comunita.control.Policy;
 import com.comunita.db.Db;
 import com.comunita.mqtt.MqttIngest;
 
@@ -11,6 +16,9 @@ import org.eclipse.californium.elements.config.Configuration;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Entry point della Cloud App (§2, §1.2 del piano).
@@ -53,8 +61,21 @@ public final class App {
                 cfg.integer("coap", "port"),
                 db);
 
+        // Fase 3.7: ciclo closed-loop misura→matching→attuazione→persistenza.
+        ControlLogic logic = new ControlLogic();
+        logic.setPolicy(Policy.valueOf(cfg.str("control", "policy")));
+        Dispatcher dispatcher = new Dispatcher(
+                ingest, new CommandClient(cfg.str("coap", "node_prefix")));
+        ControlLoop loop = new ControlLoop(
+                db, logic, dispatcher, cfg.integer("control", "stale_timeout_s"));
+
+        int period = cfg.integer("control", "loop_period_s");
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        scheduler.scheduleAtFixedRate(loop, period, period, TimeUnit.SECONDS);
+
         CountDownLatch shutdown = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            scheduler.shutdownNow();
             try {
                 ingest.stop();
             } catch (Exception ignored) {
@@ -65,7 +86,8 @@ public final class App {
             shutdown.countDown();
         }));
 
-        System.out.println("Comunita P2P - Cloud App :: ingest MQTT + CoAP /registry attivi. Ctrl-C per uscire.");
+        System.out.printf("Comunita P2P - Cloud App :: ingest MQTT + CoAP /registry + control loop (%s, %ds) attivi. Ctrl-C per uscire.%n",
+                logic.policy(), period);
         shutdown.await();
     }
 

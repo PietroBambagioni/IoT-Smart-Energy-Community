@@ -22,7 +22,7 @@
 
 ---
 
-## Stato di avanzamento (al 2026-06-20)
+## Stato di avanzamento (al 2026-06-21)
 
 > **Codice dei prof (`file_prof/`)** — regola: prima di implementare ogni fase, leggere il lab corrispondente (Righetti = nodi Contiki-NG/CoAP; Vallati = MQTT/ML/CoAP/Data) e **usarlo come base**, senza inventare cose strane o complicate. Nodi: `printf` (non `LOG_*`) + `etimer`. Scelte **decise**: storage **MySQL** (il LAB 06 usa InfluxDB, ma si segue MySQL da bando); cloud **Java** (Paho+Californium; Paho visto anche in Python, ma si è scelto Java).
 
@@ -60,7 +60,17 @@
 
 - ✅ **2.7** — **Observe su `/surplus`** (build OK + **validato a runtime**). `res-surplus.c` da `RESOURCE` a `EVENT_RESOURCE` (attributo `obs` + `res_event_handler` → `coap_notify_observers`); `prosumer.c` fa `res_surplus.trigger()` **push-on-delta** a ogni slot (soglia `SURPLUS_OBS_DELTA_WH`=50 Wh). **Provato in Cooja** (4 prosumer + BR) con `coap-client -L 17 -s` → `2.05` + notifiche push. Tre gotcha runtime risolti e documentati in `docs/guida_test_2.7_observe.md`: collisione prefisso `fd00::/64` (host-route su `utun11`), `coap-client -L 17` (no `Request-Tag`), URL tra apici (glob zsh).
 
-**In corso / da fare:** Fase 2 — ✅ 2.1/2.2 (server CoAP sul nodo), ✅ 2.3/2.4 (client CoAP + registrazione MQTT, build OK), ✅ 2.5 (registrazione CoAP lato nodo, build OK), ✅ 2.6 (`RegistryResource`+`MqttIngest` registry→`devices`, build OK), ✅ 2.7 (Observe su `/surplus`, build OK) → **Fase 2 completa (build OK)**; Fase 3 (control logic + CLI + ML a bordo), Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e tutto il blocco ML (§5). Dettaglio task-per-task marcato ✅/❌ nelle tabelle delle fasi e nella checklist §13.
+- ✅ **3.1** — **`ControlLogic.match()`: matching greedy surplus↔deficit** (test OK). `cloud/.../control/ControlLogic.java` + value object `model/NodeState.java` (input: `node`, `net` kWh, `soc`) e `model/Allocation.java` (output: `from`, `to`, `amount` kWh). Metodo **puro** (nessun I/O): partiziona donatori (`net<-EPS`) e richiedenti (`net>+EPS`), ordina per surplus/deficit DESC, alloca `min(S,D)` **multi-donatore** finché copre; deficit residuo non genera allocazioni (backstop rete, a valle in 3.3). Importi arrotondati a 3 decimali (convenzione `fmt_kwh` del nodo). `EPS_KWH=0.05` (== `EPS_WH=50` sul nodo). **Verificato**: `ControlLogicTest` (solo donatori, solo richiedenti, bilanciato, multi-donatore, surplus insufficiente, priorità deficit, neutro ignorato).
+
+- ✅ **3.2** — **policy di priorità commutabile** (test OK). `control/Policy.java` (`FAIRNESS|RECIPROCITY|SOC`); `ControlLogic.setPolicy()` cambia l'ordine dei richiedenti: `FAIRNESS`=deficit DESC, `SOC`=`soc` crescente (batteria più scarica prima); `RECIPROCITY` placeholder = FAIRNESS. `NodeState` esteso con `soc` (costruttore a 2 arg di comodo → i test 3.1 restano invariati). Test `policyCambiaAllocazione`: stesso input, FAIRNESS serve il deficit maggiore, SOC la batteria più scarica → `to` diverso (done-when 3.2).
+
+- ✅ **3.3** — **invio comandi agli attuatori** (build OK; runtime LED da fare). Cloud→nodo su due canali (§10): `mqtt/MqttIngest.publishStatus()` pubblica `community/<id>/status` `{get_from,amount,source}` (istruzione di scambio → il nodo farà GET /surplus + POST /allocate, **resta client CoAP**); `coap/CommandClient.java` (Californium) fa `PUT /source` (CON, body `source=...`) → **LED** del nodo (indirizzo nodo `<coap.node_prefix>20N:N:N:N`, prefisso configurabile per la collisione fd00/fd11). `control/Dispatcher.java` orchestra i due. La decisione della sorgente è in `ControlLogic.decideSources()` (puro: richiedente servito→`community`, scoperto→`grid`; donatori/neutri non comandati), **testato**.
+
+- ✅ **3.4** — **persistenza `actuators`** (build OK; runtime DB da fare). `Db.upsertActuator(node,source,led,last_cmd)` (upsert su `node` PK, `led` derivato dalla sorgente, `updated_at` in UTC come `measurements`); ogni ciclo riflette la sorgente decisa. `measurements` resta popolata dall'ingest telemetria; `metrics` è Fase 4. Aggiunto anche `Db.latestStates(staleSeconds)` (ultima riga per nodo entro la finestra di stale → i nodi spenti escono dal matching).
+
+- ✅ **3.7** — **loop end-to-end** (build OK; runtime end-to-end da fare). `control/ControlLoop.java` (Runnable): legge `Db.latestStates` → `ControlLogic.match`+`decideSources` → `Dispatcher.dispatch` (status MQTT + PUT /source) → `Db.upsertActuator`. Schedulato in `App` con `ScheduledExecutorService` ogni `control.loop_period_s`; `run()` non propaga eccezioni (non ferma lo scheduler); shutdown hook ferma lo scheduler. `Dispatcher`/`CommandClient` ora **cablati**. `mvn package` **9/9, BUILD SUCCESS, jar**.
+
+**In corso / da fare:** Fase 2 — ✅ completa (build OK); Fase 3 — ✅ 3.1 (matching greedy), ✅ 3.2 (policy commutabile), ✅ 3.3 (invio comandi), ✅ 3.4 (persistenza `actuators` + `latestStates`), ✅ 3.7 (loop closed-loop schedulato in `App`) — **tutti build OK**; restano **3.5** (CLI picocli: `set-policy`/`set-price`/`status`), **3.6** (ML a bordo `model.h` + `cls` dal modello), il **lato nodo** che reagisce a `community/<id>/status` (modifica firmware `prosumer.c`), e i **test runtime** end-to-end in Cooja (LED, `actuators`). Fase 4 (stress + adattivi + Grafana), Fase 5 (report/demo) e il blocco ML (§5). Dettaglio task-per-task ✅/❌ nelle tabelle delle fasi e nella checklist §13.
 
 > Artefatti: `node_data.h` **committato** (build firmware senza rigenerare); `nodes.parquet` **gitignorato**. Entrambi rigenerabili con `prepare.py`.
 
@@ -402,15 +412,15 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 
 | # | Task | Done quando |
 |---|---|---|
-| ❌ 3.1 | `ControlLogic.java`: partiziona donatori/richiedenti, **greedy** `min(S,D)` multi-donatore (ordine per surplus/deficit) | allocazione corretta su dati sintetici |
-| ❌ 3.2 | Politica di priorità commutabile via CLI (`fairness` proporzionale al deficit **o** `SoC`); reciprocità solo se avanza tempo | switch di policy cambia l'allocazione |
-| ❌ 3.3 | Invio comandi: `community/<id>/status` (→ il **nodo** fa `GET /surplus`+`POST /allocate`) + `PUT /source` agli attuatori | LED dei nodi riflettono la sorgente decisa |
-| ❌ 3.4 | Persistenza: aggiorna `actuators`, scrive `measurements`+`metrics` ad ogni ciclo | tabelle aggiornate per ciclo |
+| ✅ 3.1 | `ControlLogic.java`: partiziona donatori/richiedenti, **greedy** `min(S,D)` multi-donatore (ordine per surplus/deficit) | **Fatto**: metodo puro `match(List<NodeState>)→List<Allocation>`; `ControlLogicTest` (`mvn test`) |
+| ✅ 3.2 | Politica di priorità commutabile (`enum Policy {FAIRNESS,RECIPROCITY,SOC}`): `FAIRNESS`=deficit DESC, `SOC`=batteria più scarica; `setPolicy()` su `ControlLogic` | **Fatto**: `NodeState` += `soc`; test `policyCambiaAllocazione` (stesso input, FAIRNESS vs SOC → `to` diverso). RECIPROCITY placeholder = FAIRNESS |
+| ✅ 3.3 | Invio comandi: `community/<id>/status` (→ il **nodo** fa `GET /surplus`+`POST /allocate`) + `PUT /source` agli attuatori | **Build OK** (runtime LED da fare): `coap/CommandClient` (Californium PUT /source), `MqttIngest.publishStatus` (`community/<id>/status`), `control/Dispatcher` (orchestra), `ControlLogic.decideSources` puro (servito→community/scoperto→grid, testato). Loop che chiama dispatch = 3.7 |
+| ✅ 3.4 | Persistenza: `Db.upsertActuator` aggiorna `actuators` (sorgente/LED) ad ogni ciclo (`measurements` già da ingest; `metrics` → Fase 4) | **Build OK** (runtime DB da fare): upsert su `node` (PK), `led` da sorgente, `updated_at` UTC; lettura stato `Db.latestStates` con filtro stale |
 | ❌ 3.5 | `Cli.java` (picocli): `set-policy <fairness\|soc>`, `set-price <v>`, `status` | comandi CLI modificano il comportamento live |
 | ❌ 3.6 | Integrazione `model.h` nel nodo: la **classe** è decisa a bordo e guida `/surplus` | `cls` in telemetria = output del modello |
-| ❌ 3.7 | Loop end-to-end: previsione → telemetria → matching → attuazione → DB → Grafana | un giro completo osservabile |
+| ✅ 3.7 | Loop end-to-end: `ControlLoop` (read `latestStates` → `match`+`decideSources` → `Dispatcher` → `upsertActuator`) schedulato in `App` (`control.loop_period_s`) | **Build OK** (runtime end-to-end da fare): `ScheduledExecutorService`, `run()` non propaga eccezioni; `Dispatcher`/`CommandClient` ora **cablati**. Resta da osservare un giro reale in Cooja (LED) e la reazione del nodo a `community/<id>/status` (modifica firmware) |
 
-**Milestone M3:** sistema chiuso funzionante — i nodi decidono a bordo, la cloud abbina e attua, l'utente governa via CLI, tutto tracciato e visualizzato.
+**Milestone M3** 🟡 **(parziale, lato cloud build OK):** l'anello closed-loop della cloud è implementato e cablato — `ControlLogic` (match greedy + policy + sorgenti) → `Dispatcher` (status MQTT + `PUT /source`) → `Db.upsertActuator`, schedulato in `App` (`ControlLoop`). **Mancano** per chiudere M3: la **CLI** (3.5 ❌), l'**ML a bordo** `model.h` (3.6 ❌), la **reazione del nodo** a `community/<id>/status` (modifica firmware `prosumer.c`), il **bottone** (override) e il **test runtime** end-to-end in Cooja (LED, `actuators`).
 
 ### Fase 4 — Stress test + meccanismi adattivi + Grafana
 
@@ -559,7 +569,7 @@ Coerente col recap, raffinata in proprietà di componente. *Coppia* = pair-progr
 | CoAP server **e** client                 | `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + `/surplus` Observable ✅ (2.7) + interrogazione vicini ✅ (client, 2.3) + `POST /registry` ✅ (2.5) — build OK, runtime da spuntare | 🟡     |
 | Registrazione dinamica (MQTT **+** CoAP) | nodo: `community/registry` ✅ (2.4) + `POST /registry` ✅ (2.5); cloud: `MqttIngest` registry + `RegistryResource` → `devices` ✅ (2.6) — build OK, runtime da spuntare | 🟡     |
 | ML a bordo che decide                    | `model.h` su nodo, `cls` in telemetria (3.6)                          | ❌     |
-| Closed-loop control + CLI                | `ControlLogic.java` + `Cli.java` (Fase 3)                             | ❌     |
+| Closed-loop control + CLI                | closed-loop ✅ build OK (`ControlLogic`+`Dispatcher`+`ControlLoop`, 3.1–3.4/3.7) + `Cli.java` ❌ (3.5) — runtime da spuntare | 🟡     |
 | 2 scenari di stress                      | congestione (§7.2) + guasto/intermittenza (§7.3)                      | ❌     |
 | 2 meccanismi adattivi                    | rate dinamico/send-on-delta + degradazione control logic              | ❌     |
 | Bottone + LED                            | LED sorgente ✅ (2.2, `/source`→`leds_set`) + bottone/override (Fase 3) | ❌     |

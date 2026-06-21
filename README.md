@@ -9,7 +9,7 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
 > (architettura §1, struttura §2, contratti §4, fasi §6). I path e i contratti lì definiti sono vincolanti.
 > Lo **stato di avanzamento** (✅/❌ per fase) è nella sezione dedicata del piano.
 
-## Stato (al 2026-06-20)
+## Stato (al 2026-06-21)
 
 - ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven che compila (stub).
 - ✅ `db/schema.sql` con le 4 tabelle.
@@ -26,7 +26,14 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
   - **2.6** cloud: `MqttIngest` (registry) **+** `coap/RegistryResource` (Californium `CoapServer`) → upsert idempotente in `devices` (POJO `model/Device`); `App` avvia il CoAP server su `fd00::1:5683`.
   - **2.7** ✅ **Observe `/surplus` validato a runtime** (sim 4 prosumer + BR): `EVENT_RESOURCE` push-on-delta; client `coap-client -L 17 -s` riceve le notifiche push. Guida: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
   - Residui: test runtime negoziazione 2.3 fra 2 nodi e popolamento `devices` (2.6) lato cloud.
-- ❌ Fasi 3–5 e ML (§5): control logic + CLI + ML a bordo (+ bottone), stress + adattivi, report/demo.
+- 🟡 **Fase 3 — anello cloud closed-loop (codice + build OK)** → milestone M3 parziale:
+  - **3.1** `control/ControlLogic.match()` matching greedy multi-donatore (test JUnit) + value object `model/NodeState`,`model/Allocation`.
+  - **3.2** policy commutabile `control/Policy` (`FAIRNESS`/`SOC`); `NodeState` += `soc` (test: la policy cambia l'allocazione).
+  - **3.3** invio comandi: `coap/CommandClient` (`PUT /source` → LED), `MqttIngest.publishStatus` (`community/<id>/status`), `control/Dispatcher`; `ControlLogic.decideSources` (servito→community/scoperto→grid, testato).
+  - **3.4** persistenza: `Db.upsertActuator` (tabella `actuators`) + `Db.latestStates` (filtro nodi stale).
+  - **3.7** loop end-to-end: `control/ControlLoop` schedulato in `App` (`control.loop_period_s`) — l'anello cloud è chiuso e cablato (`mvn package` → 9/9 test, jar).
+  - **Mancano**: CLI picocli (**3.5**: `set-policy`/`set-price`/`status`), ML a bordo `model.h` (**3.6**), reazione del nodo a `community/<id>/status` (modifica firmware `prosumer.c`), **bottone** (override/islanding), e i **test runtime** end-to-end in Cooja (LED, `actuators`).
+- ❌ Fasi 4–5 e ML (§5): 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
 
 ## Codice dei prof (`file_prof/`)
 
@@ -78,9 +85,12 @@ mysql -u <user> -p < db/schema.sql
 ```bash
 cd cloud
 mvn -q compile        # build
+mvn test              # JUnit ControlLogicTest (matching/policy/sorgenti)
 mvn package           # genera il jar eseguibile
-java -jar target/cloud-0.1.0.jar   # avvia l'ingest MQTT→MySQL (Fase 1.6) — tienilo attivo durante la sim
+java -jar target/cloud-0.1.0.jar   # ingest MQTT→MySQL + CoAP /registry + control loop closed-loop — tienilo attivo durante la sim
 ```
+La control logic legge la **policy** e la cadenza dalla sezione `control:` di `cloud/src/main/resources/config.yaml`
+(`policy: FAIRNESS|SOC`, `loop_period_s`, `stale_timeout_s`); l'indirizzo dei nodi per i comandi CoAP da `coap.node_prefix`.
 
 ### 4. Nodi Cooja
 Nodo `prosumer` in `firmware/prosumer/`: legge `node_data.h`, calcola `net` (Fase 1.3) e

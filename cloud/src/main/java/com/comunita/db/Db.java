@@ -1,13 +1,17 @@
 package com.comunita.db;
 
 import com.comunita.model.Device;
+import com.comunita.model.NodeState;
 import com.comunita.model.Telemetry;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Accesso a MySQL via JDBC + pool HikariCP (§4.4, stack §1.3).
@@ -41,6 +45,28 @@ public final class Db implements AutoCloseable {
             + "VALUES (?, ?, ?, ?, ?) "
             + "ON DUPLICATE KEY UPDATE type=VALUES(type), protocol=VALUES(protocol), "
             + "resource=VALUES(resource), cap_kwp=VALUES(cap_kwp)";
+
+    /*
+     * Stato attuatore per nodo (§4.4, Fase 3.4): upsert su node (PK), una riga
+     * per nodo che riflette la sorgente/LED decisa dall'ultimo ciclo di control
+     * logic. updated_at in UTC, coerente con measurements (per Grafana).
+     */
+    private static final String UPSERT_ACTUATOR =
+            "INSERT INTO actuators (node, source, led, last_cmd, updated_at) "
+            + "VALUES (?, ?, ?, ?, UTC_TIMESTAMP()) "
+            + "ON DUPLICATE KEY UPDATE source=VALUES(source), led=VALUES(led), "
+            + "last_cmd=VALUES(last_cmd), updated_at=VALUES(updated_at)";
+
+    /*
+     * Ultimo stato di ogni nodo con telemetria "fresca" (Fase 3.7): l'ultima riga
+     * per nodo (MAX(ts)) entro la finestra di stale → i nodi spenti/persi escono
+     * dal matching. net_load/soc alimentano NodeState.
+     */
+    private static final String LATEST_STATES =
+            "SELECT m.node, m.net_load, m.soc FROM measurements m "
+            + "JOIN (SELECT node, MAX(ts) AS mx FROM measurements GROUP BY node) g "
+            + "ON m.node = g.node AND m.ts = g.mx "
+            + "WHERE m.ts >= UTC_TIMESTAMP() - INTERVAL ? SECOND";
 
     private final HikariDataSource ds;
 
@@ -78,6 +104,35 @@ public final class Db implements AutoCloseable {
             ps.setFloat(5, d.cap_kwp);
             ps.executeUpdate();
         }
+    }
+
+    /** Upsert dello stato attuatore di un nodo (sorgente/LED, Fase 3.4). */
+    public void upsertActuator(int node, String source, String led, String lastCmd)
+            throws SQLException {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement(UPSERT_ACTUATOR)) {
+            ps.setInt(1, node);
+            ps.setString(2, source);
+            ps.setString(3, led);
+            ps.setString(4, lastCmd);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Stato dei nodi attivi (telemetria entro `staleSeconds`) per il ciclo (3.7). */
+    public List<NodeState> latestStates(int staleSeconds) throws SQLException {
+        List<NodeState> out = new ArrayList<>();
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement(LATEST_STATES)) {
+            ps.setInt(1, staleSeconds);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new NodeState(rs.getInt("node"),
+                            rs.getDouble("net_load"), rs.getDouble("soc")));
+                }
+            }
+        }
+        return out;
     }
 
     /* proto[] → colonna singola: entrambi=both, altrimenti l'unico dichiarato. */

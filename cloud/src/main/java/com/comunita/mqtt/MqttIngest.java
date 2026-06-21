@@ -12,6 +12,9 @@ import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
 /**
  * Ingest MQTT della telemetria (Paho client, §1.2 / Fase 1.6 del piano).
  *
@@ -56,6 +59,21 @@ public final class MqttIngest implements MqttCallback {
             client.disconnect();
         }
         client.close();
+    }
+
+    /**
+     * Pubblica l'istruzione di matching su community/&lt;node&gt;/status (Fase 3.3):
+     * dice al nodo richiedente da chi prendere energia e quanto. Il nodo, alla
+     * ricezione, esegue GET /surplus + POST /allocate verso `getFrom` (resta client
+     * CoAP). QoS 1: comando, più affidabile della telemetria (QoS 0).
+     */
+    public void publishStatus(int node, int getFrom, double amount) throws MqttException {
+        String topic = "community/" + node + "/status";
+        String payload = String.format(Locale.US,
+                "{\"get_from\":%d,\"amount\":%.3f,\"source\":\"community\"}",
+                getFrom, amount);
+        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
+        System.out.printf("status -> %s %s%n", topic, payload);
     }
 
     @Override
