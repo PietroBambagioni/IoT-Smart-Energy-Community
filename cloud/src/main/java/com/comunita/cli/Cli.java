@@ -1,5 +1,7 @@
 package com.comunita.cli;
 
+import com.comunita.coap.CommandClient;
+import com.comunita.coap.NodeAddressRegistry;
 import com.comunita.control.ControlLogic;
 import com.comunita.control.Policy;
 import com.comunita.db.Db;
@@ -33,19 +35,24 @@ import java.util.Locale;
  * Ogni riga è parsata da una nuova CommandLine(this): picocli gestisce parsing,
  * conversione tipi e messaggi d'errore in modo uniforme.
  */
-@Command(name = "comunita", subcommands = {Cli.SetPolicy.class, Cli.SetPrice.class, Cli.Status.class})
+@Command(name = "comunita", subcommands = {Cli.SetPolicy.class, Cli.SetPrice.class, Cli.Status.class, Cli.Neighbors.class})
 public final class Cli {
 
     final ControlLogic logic;
     final MqttIngest mqtt;
     final Db db;
     final int staleSeconds;
+    final NodeAddressRegistry addresses;
+    final CommandClient coap;
 
-    public Cli(ControlLogic logic, MqttIngest mqtt, Db db, int staleSeconds) {
+    public Cli(ControlLogic logic, MqttIngest mqtt, Db db, int staleSeconds,
+               NodeAddressRegistry addresses, CommandClient coap) {
         this.logic = logic;
         this.mqtt = mqtt;
         this.db = db;
         this.staleSeconds = staleSeconds;
+        this.addresses = addresses;
+        this.coap = coap;
     }
 
     /** Loop interattivo: legge stdin e dispatcha ogni riga ai sottocomandi. */
@@ -77,7 +84,7 @@ public final class Cli {
 
     private static void printHelp() {
         System.out.println("CLI comandi: set-policy <fairness|soc|reciprocity> | "
-                + "set-price <v> | status | help | quit");
+                + "set-price <v> | status | neighbors <id> | help | quit");
     }
 
     /* ------------------------------------------------------------------ */
@@ -141,6 +148,47 @@ public final class Cli {
             } catch (Exception e) {
                 System.out.println("status: DB non disponibile (" + e.getMessage() + ")");
             }
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    @Command(name = "neighbors",
+             description = "Stampa la neighbor table di un nodo (CoAP GET /neighbors).")
+    static final class Neighbors implements Runnable {
+        @ParentCommand
+        Cli parent;
+        @Parameters(index = "0", paramLabel = "<id>")
+        int node;
+
+        @Override
+        public void run() {
+            String ip = parent.addresses.get(node);
+            if (ip == null) {
+                System.out.println("nodo " + node
+                        + " non registrato (nessun indirizzo CoAP noto)");
+                return;
+            }
+            // CoAP GET diretto al nodo: il nodo riporta indirizzo, stato NDP e ruolo
+            // (defrt) di ogni vicino; l'id assegnato dalla cloud lo annotiamo qui
+            // (il nodo conosce gli indirizzi, non gli id) via reverse-lookup per IID.
+            String table = parent.coap.getNeighbors(ip);
+            if (table == null) {
+                System.out.println("neighbors: nessuna risposta dal nodo " + node);
+                return;
+            }
+            System.out.printf("neighbors node %d (%s):%n", node, ip);
+            int count = 0;
+            for (String line : table.split("\n")) {
+                line = line.trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                String addr = line.split("\\s+")[0];
+                Integer nid = parent.addresses.idForAddress(addr);
+                System.out.printf("  [%d] %s  id=%s%n", count++, line,
+                        nid == null ? "?" : nid);
+            }
+            System.out.println("  count=" + count);
         }
     }
 }

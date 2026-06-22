@@ -199,17 +199,17 @@ cloud arrivi prima che scatti il watchdog.
 
 ---
 
-## 3.5 — CLI di runtime (set-policy / set-price / status)
+## 3.5 — CLI di runtime (set-policy / set-price / status / neighbors)
 
 **Cosa è cambiato.** La Cloud App avvia una CLI interattiva su **stdin** (thread
-daemon) che condivide gli oggetti vivi (`ControlLogic`, `MqttIngest`, `Db`): i
-comandi hanno effetto **immediato** sul control loop.
+daemon) che condivide gli oggetti vivi (`ControlLogic`, `MqttIngest`, `Db`,
+`NodeAddressRegistry`, `CommandClient`): i comandi hanno effetto **immediato**.
 
 Avvia la cloud in un terminale interattivo (non in background) e digita i comandi:
 
 ```text
 $ java -jar cloud/target/cloud-0.1.0.jar
-CLI comandi: set-policy <fairness|soc|reciprocity> | set-price <v> | status | help | quit
+CLI comandi: set-policy <fairness|soc|reciprocity> | set-price <v> | status | neighbors <id> | help | quit
 
 status
 policy: FAIRNESS
@@ -221,6 +221,12 @@ policy -> SOC
 
 set-price 0.18
 price -> community/price {"price":0.180,"ts":...}
+
+neighbors 1
+neighbors node 1 (fd00::201:1:1:1):
+  [0] fe80::202:2:2:2 REACHABLE peer  id=2
+  [1] fe80::203:3:3:3 STALE parent  id=?
+  count=2
 ```
 
 **Verifiche attese:**
@@ -237,6 +243,16 @@ price -> community/price {"price":0.180,"ts":...}
   # community/price {"price":0.180,"ts":...}
   ```
   È anche l'innesco del **burst** dello scenario 1 (Fase 4).
+- `neighbors <id>` → la cloud risolve l'IPv6 reale del nodo (`NodeAddressRegistry`,
+  appreso al `POST /registry`) e fa **GET CoAP `/neighbors`** verso di esso: il nodo
+  serializza la propria neighbor table IPv6/RPL, una riga per vicino
+  `<indirizzo> <stato_NDP> <ruolo>` (ruolo = `parent` per il default router/uplink,
+  `peer` per gli altri). L'**id** di ogni vicino è aggiunto dalla cloud via
+  reverse-lookup per IID (`NodeAddressRegistry.idForAddress`): `id=?` se il vicino
+  non si è registrato via CoAP (tipicamente il **border router** → di solito proprio
+  il `parent`). Richiede il tunnel su (gli stessi prerequisiti del `PUT /source`);
+  se l'id non è ancora registrato → "nodo N non registrato"; se il nodo non risponde
+  → "nessuna risposta dal nodo N".
 - `quit` (o Ctrl-C) → shutdown pulito (scheduler + ingest + CoAP + DB chiusi).
 
 > Se lanci la cloud con stdin non interattivo (pipe/`&`), la CLI termina subito a

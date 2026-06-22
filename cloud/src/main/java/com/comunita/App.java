@@ -73,8 +73,9 @@ public final class App {
         // Fase 3.7: ciclo closed-loop misura→matching→attuazione→persistenza.
         ControlLogic logic = new ControlLogic();
         logic.setPolicy(Policy.valueOf(cfg.str("control", "policy")));
+        CommandClient commandClient = new CommandClient();
         Dispatcher dispatcher = new Dispatcher(
-                ingest, new CommandClient(), addresses);
+                ingest, commandClient, addresses);
         ControlLoop loop = new ControlLoop(
                 db, logic, dispatcher, cfg.integer("control", "stale_timeout_s"));
 
@@ -98,7 +99,8 @@ public final class App {
         // Fase 3.5: CLI interattiva su stdin (set-policy / set-price / status).
         // Gira su un thread daemon e condivide gli oggetti vivi (ControlLogic,
         // MqttIngest, Db) → i comandi hanno effetto immediato sul control loop.
-        Cli cli = new Cli(logic, ingest, db, cfg.integer("control", "stale_timeout_s"));
+        Cli cli = new Cli(logic, ingest, db, cfg.integer("control", "stale_timeout_s"),
+                addresses, commandClient);
         Thread cliThread = new Thread(cli::loop, "cli");
         cliThread.setDaemon(true);
         cliThread.start();

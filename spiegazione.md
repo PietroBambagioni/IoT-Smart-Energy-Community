@@ -221,7 +221,8 @@ Sono "congelati" così le due persone (A/B) lavorano in parallelo contro la stes
   `GET /surplus`+`POST /allocate` verso quell'indirizzo.
 
 **Risorse CoAP del nodo (server):** `/surplus` (GET, Observable), `/soc` (GET), `/allocate` (POST,
-CON), `/source` (PUT, CON → LED). **Cloud (server):** `/registry` (POST). Il nodo è anche **client**:
+CON), `/source` (PUT, CON → LED), `/neighbors` (GET, diagnostica: serializza la neighbor table
+IPv6/RPL del nodo). **Cloud (server):** `/registry` (POST). Il nodo è anche **client**:
 in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 
 **Tabelle MySQL:** `devices` (directory), `measurements` (telemetria), `actuators` (stato sorgente/LED),
@@ -662,6 +663,12 @@ Il bando vuole che **un comando utente cambi la logica applicativa live**. Imple
   input utente *e* innesca lo scenario di congestione della Fase 4 (i nodi reagiscono al prezzo).
 - **`status`** — stampa la policy corrente + l'ultimo stato dei nodi attivi (`Db.latestStates`: net/soc),
   read-only, comodo per la demo.
+- **`neighbors <id>`** — diagnostica di rete: la cloud risolve l'IPv6 reale del nodo
+  (`NodeAddressRegistry`) e fa **GET CoAP `/neighbors`** verso di esso; il nodo serializza la propria
+  neighbor table IPv6/RPL (una riga per vicino: `<indirizzo> <stato_NDP> <ruolo>`, con ruolo `parent`
+  per il default router/uplink e `peer` per gli altri). L'**id** di ogni vicino lo annota la cloud via
+  reverse-lookup per IID (`NodeAddressRegistry.idForAddress`) — il nodo conosce gli indirizzi, non gli
+  id (li assegna la cloud per IID, Fase 3.9); `id=?` ⇒ vicino non registrato via CoAP (di solito il BR).
 - *(non implementato, opzionale)* **`island <node> on|off`** — forzare un nodo a staccarsi (scenario "guasto").
 
 ### 10.5 Il bottone (override locale sul nodo) — ❌ da fare
@@ -764,11 +771,12 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 **CLI — input utente (Fase 3.5)**
 - **`cli/Cli.java`** (picocli) — CLI interattiva su **stdin**, avviata da `App` su un thread daemon, che
   condivide gli oggetti **vivi** (`ControlLogic`, `MqttIngest`, `Db`) → effetto immediato. `loop()` legge
-  riga per riga e dispatcha con `new CommandLine(this).execute(...)`; tre sottocomandi: `set-policy
+  riga per riga e dispatcha con `new CommandLine(this).execute(...)`; quattro sottocomandi: `set-policy
   <fairness|soc|reciprocity>` (→ `ControlLogic.setPolicy`, cambia l'ordinamento del matching live),
   `set-price <v>` (→ `MqttIngest.publishPrice` su `community/price`, è anche l'innesco dello scenario 1),
-  `status` (→ `Db.latestStates`, stampa policy + net/soc dei nodi attivi). `help`/`quit` gestiti nel loop.
-  Soddisfa il requisito "input utente" del bando.
+  `status` (→ `Db.latestStates`, stampa policy + net/soc dei nodi attivi) e `neighbors <id>`
+  (→ `CommandClient.getNeighbors` GET CoAP `/neighbors` al nodo, stampa la neighbor table con id risolto
+  per IID). `help`/`quit` gestiti nel loop. Soddisfa il requisito "input utente" del bando.
 
 **Persistenza**
 - **`db/Db.java`** (JDBC + HikariCP) — `insertMeasurement(Telemetry)` (telemetria, `ts=UTC_TIMESTAMP()`);

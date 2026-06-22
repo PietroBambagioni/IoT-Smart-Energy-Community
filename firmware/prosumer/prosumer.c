@@ -129,7 +129,7 @@ static bool surplus_obs_init; /* prima notifica Observe ancora da inviare (2.7) 
 
 /* Fase 2 (CoAP server): sorgente attiva + risorse definite in resources/. */
 static const char *active_source = "grid";
-extern coap_resource_t res_surplus, res_soc, res_allocate, res_source;
+extern coap_resource_t res_surplus, res_soc, res_allocate, res_source, res_neighbors;
 
 /* Fase 2.3 (CoAP client): stato della negoziazione tra il main e il process
  * di negoziazione (Contiki non preserva le locali tra context switch). */
@@ -585,8 +585,9 @@ PROCESS_THREAD(prosumer_process, ev, data)
   coap_activate_resource(&res_soc, "soc");
   coap_activate_resource(&res_allocate, "allocate");
   coap_activate_resource(&res_source, "source");
+  coap_activate_resource(&res_neighbors, "neighbors");
   leds_set(LEDS_RED);   /* sorgente di default: grid */
-  printf("CoAP: server attivo (/surplus /soc /allocate /source)\n");
+  printf("CoAP: server attivo (/surplus /soc /allocate /source /neighbors)\n");
   printf("avvio: in attesa dell'id dalla cloud (N_NODES=%u, N_SLOTS=%u)\n",
          (unsigned)N_NODES, (unsigned)N_SLOTS);
 

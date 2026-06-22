@@ -70,7 +70,7 @@
 
 - ✅ **3.7** — **loop end-to-end** (build OK; runtime end-to-end da fare). `control/ControlLoop.java` (Runnable): legge `Db.latestStates` → `ControlLogic.match`+`decideSources` → `Dispatcher.dispatch` (status MQTT + PUT /source) → `Db.upsertActuator`. Schedulato in `App` con `ScheduledExecutorService` ogni `control.loop_period_s`; `run()` non propaga eccezioni (non ferma lo scheduler); shutdown hook ferma lo scheduler. `Dispatcher`/`CommandClient` ora **cablati**. `mvn package` **9/9, BUILD SUCCESS, jar**.
 
-- ✅ **Fase 2.3 (fix neighbor table) + 3.5 (CLI) + 3.6 (ML a bordo)** — **(2.3)** `negotiate_process` itera la **neighbor table IPv6/RPL** (`uip_ds6_nbr_head/next`) e ricostruisce l'indirizzo globale del vicino (prefisso /64 locale + IID, `peer_global_from_nbr`) → portabile su nRF52840; snapshot dei peer prima dei `COAP_BLOCKING_REQUEST`; salta il default router. `build_peer_ep` rimossa. **(3.6)** `ml/export_model.py` + `ml/train.ipynb` addestrano un albero `max_depth=4` (lag1/lag48/roll6/hour) → `ml/model.h` + `firmware/prosumer/model.h`; `prosumer.c` calcola le feature da `node_data.h` (`net_at`/`ml_class_next`) e mette `cls = output del modello` (rimossa `classify()`). **Parità Python↔C 0/70080**, feature di bordo **0 mismatch su 2688 slot**, build host `gcc -Wall -Wextra` pulita; albero 0.818 vs baseline 0.797. **(3.5)** `cli/Cli.java` (picocli, stdin nel processo cloud): `set-policy`/`set-price`/`status` live; `MqttIngest.publishPrice` (`community/price`). Validati offline; **build Java + runtime Cooja da spuntare**. Guida: `docs/guida_test_2.3_3.5_3.6.md`.
+- ✅ **Fase 2.3 (fix neighbor table) + 3.5 (CLI) + 3.6 (ML a bordo)** — **(2.3)** `negotiate_process` itera la **neighbor table IPv6/RPL** (`uip_ds6_nbr_head/next`) e ricostruisce l'indirizzo globale del vicino (prefisso /64 locale + IID, `peer_global_from_nbr`) → portabile su nRF52840; snapshot dei peer prima dei `COAP_BLOCKING_REQUEST`; salta il default router. `build_peer_ep` rimossa. **(3.6)** `ml/export_model.py` + `ml/train.ipynb` addestrano un albero `max_depth=4` (lag1/lag48/roll6/hour) → `ml/model.h` + `firmware/prosumer/model.h`; `prosumer.c` calcola le feature da `node_data.h` (`net_at`/`ml_class_next`) e mette `cls = output del modello` (rimossa `classify()`). **Parità Python↔C 0/70080**, feature di bordo **0 mismatch su 2688 slot**, build host `gcc -Wall -Wextra` pulita; albero 0.818 vs baseline 0.797. **(3.5)** `cli/Cli.java` (picocli, stdin nel processo cloud): `set-policy`/`set-price`/`status` live; `MqttIngest.publishPrice` (`community/price`). **Diagnostica**: comando `neighbors <id>` → GET CoAP `/neighbors` al nodo (nuova risorsa `res-neighbors.c`) che serializza la neighbor table IPv6/RPL (indirizzo, stato NDP, ruolo `parent`/`peer`); l'id del vicino è risolto lato cloud per IID (`NodeAddressRegistry.idForAddress`). Validati offline; **build Java + runtime Cooja da spuntare**. Guida: `docs/guida_test_2.3_3.5_3.6.md`.
 
 - ✅ **Fase 3.9 — id dinamico assegnato dalla cloud** (build firmware + Java OK; runtime Cooja da spuntare). Obiettivo: **un firmware identico su tutti i dongle** (esame: 5 prosumer reali nRF52840 + 1 BR, scalabile a qualsiasi N). L'id logico non è più `(node_id-1)%N_NODES` (su hardware `node_id` deriva dall'EUI-64 → arbitrario → `% N_NODES` collide → `client_id` MQTT duplicati → **flapping**, osservato a runtime con un 5° mote che ricadeva su nodo 2), ma è **assegnato dalla cloud** alla registrazione CoAP. **Cloud**: `coap/IdAllocator` (allocatore idempotente in-memory `IID→id`, `computeIfAbsent`+`AtomicInteger`, race-safe); `RegistryResource` assegna l'id dall'**IID del source address** (EUI-64, stabile per chip) e lo **ritorna** nel body `2.01`; `CommandClient`/`Dispatcher` usano l'**indirizzo reale** dal `NodeAddressRegistry` per il `PUT /source` (niente più convenzione Cooja `fd00::20N`, rotta sui dongle). **Nodo** (`prosumer.c`): boot **riordinato** (CoAP `register` → id → topic → MQTT), id in **RAM** (`node_num`, 0 = non assegnato), `register_process` a **loop** con backoff (silenzio+retry finché non arriva l'id), ri-registrazione su silenzio della cloud. **Disaccoppiamento**: `N_NODES`=serie embeddate (dati), id=identità runtime → `idx=(id-1)%N_NODES` resta come **guardia anti out-of-bounds**. Contratto §4.1 evoluto (l'id torna nella *risposta* al registry). **Build**: `mvn package` (cloud, test verdi) + `make TARGET=cooja` (firmware) puliti. Dettaglio e decisioni in **`docs/design_id_dinamico.md`**. **Decisione aperta**: finestra dati (inverno→estate) prima di rigenerare `node_data.h` a N serie.
 
@@ -91,7 +91,7 @@
   │   - dati PV/cons embeddati (array C, indice su timer)        │
   │   - ML a bordo → classe surplus/neutro/deficit              │
   │   - MQTT client (telemetria + registrazione)                │
-  │   - CoAP server: /surplus /soc /allocate /source           │
+  │   - CoAP server: /surplus /soc /allocate /source /neighbors │
   │   - CoAP client: interroga /surplus dei vicini, POST /allocate │
   │   - Bottone (override) + LED (sorgente attiva)              │
   │         └──────────────┬──────────────┘                     │
@@ -236,6 +236,7 @@ Queste specifiche sono il "contratto" condiviso fra A e B: si fissano **ora** pe
 | `/soc` | GET | stato di carica batteria `[0..1]` | normale |
 | `/allocate` | POST | richiesta/conferma scambio: `{"from":3,"to":1,"amount":0.2}` | **CON** |
 | `/source` | PUT | imposta sorgente: `{"source":"grid|community|battery"}` → LED | **CON** |
+| `/neighbors` | GET | diagnostica: serializza la neighbor table IPv6/RPL del nodo, una riga per vicino `<indirizzo> <stato_NDP> <ruolo>` (ruolo = `parent` per il default router/uplink, `peer` per gli altri). Sola lettura | normale |
 
 **Sulla cloud (server):**
 
@@ -409,7 +410,9 @@ Ogni task ha **owner**, **deliverable** e **criterio di accettazione** (Done). L
 - **Backstop rete.** Deficit residuo non coperto dalla comunità → `PUT /source="grid"` (LED rosso) =
   `grid_import` in `metrics`. Non è un fallimento: è la metrica "buona" da minimizzare.
 - **CLI minima** (soddisfa "input utente"): `set-policy <fairness|soc>` (cambia l'ordinamento del matching),
-  `set-price <v>` (pubblica `community/price`, innesca anche lo scenario 1), `status` (read-only).
+  `set-price <v>` (pubblica `community/price`, innesca anche lo scenario 1), `status` (read-only),
+  `neighbors <id>` (diagnostica: GET CoAP `/neighbors` al nodo → ne stampa la neighbor table con
+  indirizzo/stato/ruolo; l'id del vicino è annotato dalla cloud via reverse-lookup per IID).
 - **Bottone = toggle islanding** (override locale): il nodo si isola, forza il LED, flag `override` in
   telemetria → la cloud lo esclude dal matching. Visivo per la demo + aggancio allo scenario "guasto".
 - **Tradeoff noto (✅ risolto):** centralizzare perderebbe resilienza se la cloud è giù → implementato un

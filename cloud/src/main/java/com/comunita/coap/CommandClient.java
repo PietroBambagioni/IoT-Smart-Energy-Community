@@ -41,4 +41,23 @@ public final class CommandClient {
             client.shutdown();
         }
     }
+
+    /** GET /neighbors su un nodo: ritorna il body testuale (tabella vicini) o null. */
+    public String getNeighbors(String ipv6) {
+        String uri = "coap://[" + ipv6 + "]/neighbors";
+        CoapClient client = new CoapClient(uri);
+        try {
+            CoapResponse r = client.get();
+            if (r != null && r.isSuccess()) {
+                return r.getResponseText();
+            }
+            System.out.printf("CoAP GET %s -> %s%n", uri, r == null ? "timeout" : r.getCode());
+            return null;
+        } catch (ConnectorException | IOException e) {
+            System.err.printf("CoAP GET %s fallita: %s%n", uri, e.getMessage());
+            return null;
+        } finally {
+            client.shutdown();
+        }
+    }
 }
