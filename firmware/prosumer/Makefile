@@ -15,4 +15,11 @@ MODULES += $(CONTIKI_NG_APP_LAYER_DIR)/coap
 # Risorse CoAP (/surplus /soc /allocate /source) in resources/.
 MODULES_REL += ./resources
 
+# Fase 3.6: model.h è generato da emlearn (LAB 02 Vallati), metodo 'inline' → header
+# autocontenuto (#include <stdint.h>), quindi NON serve aggiungere emlearn ai MODULES
+# né -lm. Il codice generato ha un parametro non usato (features_length nelle funzioni
+# dell'albero): silenziamo quel solo warning, per non rompere la build se i warning
+# sono trattati come errori.
+CFLAGS += -Wno-unused-parameter
+
 include $(CONTIKI)/Makefile.include

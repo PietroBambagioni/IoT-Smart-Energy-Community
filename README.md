@@ -83,7 +83,7 @@ Note:
 - Il melt su tutti i ~300 Customer (~39M righe) andava in **OOM**: ora il filtro pre-melt lo evita (picco RAM ~0.9 GB), con output identico.
 
 ### 1b. Modello ML a bordo ✅
-La `cls` in telemetria è decisa **a bordo** da `firmware/prosumer/model.h` (albero esportato come cascata di `if/else`). Rigeneralo da CLI oppure dal notebook Colab:
+La `cls` in telemetria è decisa **a bordo** da `firmware/prosumer/model.h` (albero esportato con **emlearn**, lo strumento del LAB 02). Rigeneralo da CLI oppure dal notebook Colab:
 ```bash
 pip install pandas scikit-learn
 python ml/export_model.py --csv data/processed/nodes.csv --out-h ml/model.h --also firmware/prosumer/model.h

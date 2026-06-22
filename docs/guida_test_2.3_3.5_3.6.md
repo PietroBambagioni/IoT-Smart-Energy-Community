@@ -27,8 +27,8 @@ cd firmware/prosumer && make TARGET=cooja
 ## 3.6 — ML a bordo: la `cls` viene dal modello
 
 **Cosa è cambiato.** `prosumer.c` non usa più la classe a soglia: calcola le feature
-`lag1, lag48, roll6, hour` dagli array di `node_data.h` e chiama `predict_class()`
-di `model.h` (albero addestrato in `ml/train.ipynb`). La `cls` nella telemetria
+`lag1, lag48, roll6, hour` dagli array di `node_data.h` e chiama `energy_model_predict()`
+di `model.h` (generato da **emlearn**, LAB 02; albero addestrato in `ml/train.ipynb`). La `cls` nella telemetria
 (`community/<id>/telemetry`) è quindi l'**output del modello** per lo slot successivo.
 
 **Rigenerazione del modello (riproducibile):**
@@ -56,10 +56,10 @@ embeddati, vedi sezione "validazione offline" in fondo).
 3. **Atteso:** ogni messaggio ha `"cls":"surplus|neutro|deficit"`. Di notte
    (gen≈0, slot con `lag1`>0.06 kWh) la classe è `deficit`; nelle ore centrali di
    bel tempo (`lag1` molto negativo) diventa `surplus`. La `cls` riflette
-   `predict_class(lag1,lag48,roll6,hour)`, **non** il semplice segno del `net`
+   `energy_model_predict([lag1,lag48,roll6,hour])`, **non** il semplice segno del `net`
    corrente (è una previsione dello slot successivo).
 4. Sanity opzionale: l'albero usa di fatto `lag1` (import. 0.90), poi `lag48`/`hour`;
-   `roll6` non è selezionato (resta nella firma, azzerato con `(void)`).
+   `roll6` non è selezionato dall'albero (passato come `features[2]`, emlearn lo ignora).
 
 ---
 

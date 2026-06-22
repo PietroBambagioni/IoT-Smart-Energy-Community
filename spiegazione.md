@@ -25,11 +25,13 @@
 3. Teoria — i mattoni (Contiki/Cooja, rete, MQTT, CoAP, encoding, ML, cloud)
 4. Il dataset Ausgrid
 5. I contratti condivisi (§4)
-6. Cosa abbiamo **fatto** (Fasi 1–2 complete; Fase 3 cloud + CLI + ML a bordo)
+6. Cosa abbiamo **fatto** (Fasi 1–2 complete; Fase 3 cloud + CLI + ML + cloud-directed)
+6bis. Id dinamico assegnato dalla cloud (Fase 3.9)
 7. Cosa stiamo facendo **adesso** (chiusura M3)
 8. Cosa **faremo** (Fasi 4–5)
 9. Approfondimento: `prosumer.c` funzione per funzione
 10. La Cloud App (Fase 3): comportamento, codice classe-per-classe, `config.yaml`, `schema.sql`
+10bis. Il blocco ML in dettaglio: `train.ipynb`, `export_model.py`, `model.h`
 11. Le decisioni chiave (e il perché)
 12. Mappa requisiti del bando → dove sono soddisfatti
 13. Glossario rapido
@@ -152,7 +154,8 @@ puntuale (CON + Observe). Inoltre CoAP deve essere **sia server sia client** sul
 - **Formulazione:** classificazione a **3 classi** (surplus/neutro/deficit) sul `net_load` del prossimo
   slot, con soglia ε. Feature: lag temporali (valore di ieri stesso orario, media recente), ora, giorno.
 - **Pipeline:** si addestra **in Colab** (scikit-learn) un **albero decisionale poco profondo**; poi si
-  **porta a bordo** convertendolo in una **cascata di `if/else` in C** (`model.h`). Niente librerie ML
+  **porta a bordo** convertendolo **con emlearn** (lo strumento del LAB 02) in `model.h`, una funzione C di
+  soli confronti. Niente librerie ML pesanti a runtime
   sul mote: solo confronti. *(Lab: Vallati — LAB 02 "ML".)*
 - **Split temporale, mai casuale**: si addestra sul passato e si testa sul futuro (altrimenti "bari").
 
@@ -231,9 +234,11 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 > Traguardo della Fase 1 = **M1 ✅ raggiunta**: due nodi pubblicano telemetria reale via MQTT, la
 > cloud la salva in MySQL, Grafana la mostra. Poi **Fase 2 completa** (codice + build OK): il nodo è
 > server **e** client CoAP, si registra su entrambi i protocolli, `/surplus` è Observable (M2). Poi
-> **Fase 3 — anello cloud closed-loop** (codice + build OK): la cloud abbina surplus↔deficit, attua
-> sugli attuatori e persiste, in un ciclo schedulato (**M3 🟡 parziale**; mancano CLI, ML a bordo,
-> lato-nodo e runtime).
+> **Fase 3 — anello cloud closed-loop + CLI + ML a bordo + flusso cloud-directed + id dinamico**
+> (codice + build OK, validati offline): la cloud abbina surplus↔deficit e attua, la CLI la governa a
+> runtime, il nodo decide la classe con l'ML (emlearn) e reagisce a `community/<id>/status` con un
+> watchdog di fallback autonomo; l'id logico è assegnato dalla cloud alla registrazione (§6bis) →
+> **M3 🟡 quasi completa** (restano il **bottone** e i **test runtime** in Cooja).
 
 - **1.1–1.2 — Dati pronti.** `prepare.py` produce `nodes.parquet` (210.432 righe) e `node_data.h`
   (4 nodi × 672 slot = 2 settimane). *Teoria:* preparazione dati + "embedding" della serie nel firmware
@@ -506,15 +511,17 @@ tre, dichiarati in `AUTOSTART_PROCESSES`:
 
 ### 9.2bis La classe ML a bordo (Fase 3.6) — `net_at` + `ml_class_next`
 La vecchia `classify()` a soglia è stata **rimossa**: la classe in telemetria ora è la **previsione del
-modello** (`model.h`, generato da `ml/train.ipynb` / `ml/export_model.py`).
+modello** (`model.h`, generato da `ml/train.ipynb` / `ml/export_model.py` **con emlearn**, lo strumento del
+LAB 02 di Vallati).
 - **`net_at(s)`** — ritorna il `net` (kWh) di uno slot `s` della serie embeddata (`cons_data[idx][s] −
   gen_data[idx][s]`), con **wrap ciclico** (`((s % N_SLOTS)+N_SLOTS) % N_SLOTS`) così gli indici negativi
   dei lag restano validi. È il mattone con cui si calcolano le feature.
-- **`ml_class_next()`** — calcola le **4 feature** del modello per lo slot da prevedere `p = slot+1`:
-  `lag1 = net_at(p−1)`, `lag48 = net_at(p−48)` (stesso slot di ieri), `roll6 = media(net_at(p−1..p−6))`
-  (ultime 3 h), `hour = (p % 48) / 2` (ora del giorno); poi ritorna `class_name(predict_class(lag1,lag48,
-  roll6,hour))` — la cascata di `if/else` portata dall'albero. È **decisione presa sul nodo** (requisito
-  "ML a bordo"). Parità Python↔C e indicizzazione delle feature verificate: **0 mismatch** su 70.080
+- **`ml_class_next()`** — riempie l'array `float feat[4] = {lag1, lag48, roll6, hour}` per lo slot da
+  prevedere `p = slot+1` (`lag1 = net_at(p−1)`, `lag48 = net_at(p−48)`, `roll6 = media(net_at(p−1..p−6))`,
+  `hour = (p % 48) / 2`) e ritorna `class_name(energy_model_predict(feat, 4))`. `energy_model_predict` è la
+  funzione generata da **emlearn** in `model.h` (come il LAB 02): valuta l'albero con soli confronti, header
+  autocontenuto. È **decisione presa sul nodo** (requisito "ML a bordo"). Parità Python↔C e indicizzazione
+  delle feature verificate: **0 mismatch** su 70.080
   campioni di test + 2.688 slot embeddati (vedi `docs/guida_test_2.3_3.5_3.6.md`).
 
 ### 9.3 API per le risorse CoAP (lo stato del nodo)
@@ -570,8 +577,8 @@ risorse sono solo il "canale"):
 
 ## 10. La Cloud App (Fase 3): comportamento, codice, `config.yaml`, `schema.sql`
 
-> §10.1–10.6 descrivono il **comportamento e le decisioni** della control logic (alcune già
-> implementate, altre — CLI, bottone — ancora da fare; lo stato è indicato in ogni sottosezione).
+> §10.1–10.6 descrivono il **comportamento e le decisioni** della control logic (quasi tutte
+> implementate; resta solo il **bottone**; lo stato è indicato in ogni sottosezione).
 > §10.7 è il **codice della Cloud App classe per classe**; §10.8–10.9 spiegano `config.yaml` e
 > `schema.sql`. Il firmware del nodo è invece in §9.
 
@@ -807,6 +814,81 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 
 ---
 
+## 10bis. Il blocco ML in dettaglio: `train.ipynb`, `export_model.py`, `model.h`
+
+> Il "cervello a bordo". Tre artefatti in `ml/` (+ la copia `firmware/prosumer/model.h`): il
+> **notebook** Colab (consegna), lo **script** CLI equivalente, e l'**header C** generato. Tutto segue
+> il workflow del **LAB 02 di Vallati** (*train in Python → assess → convert con emlearn → infer in C*).
+> Il lato firmware che *usa* `model.h` è in §9.2bis.
+
+### 10bis.1 Le feature e il target (condivisi)
+Quattro feature, calcolabili a bordo dalla sola serie `net` (= `cons − gen`):
+`lag1` (slot precedente), `lag48` (stesso slot di ieri, 48 slot semiorari fa), `roll6` (media dei 6
+slot precedenti = 3 h), `hour` (ora del giorno). Target a 3 classi su `net` con soglia ε=0.05 kWh:
+`net<−ε`→**surplus(0)**, `net>+ε`→**deficit(2)**, altrimenti **neutro(1)** — stessa convenzione di segno
+del firmware (`EPS_WH=50`). **Split temporale** (mai casuale): train < 2012-07-01, test ≥.
+
+### 10bis.2 `ml/export_model.py` — funzione per funzione
+Script CLI riproducibile (`python3 ml/export_model.py --csv … --out-h ml/model.h --also firmware/prosumer/model.h`).
+- **`label(net, eps)`** — applica la soglia ε e ritorna le classi 0/1/2 (vettorizzato su numpy).
+- **`build_features(df, eps)`** — per **ciascun nodo** (`groupby('node')`, ordinato per timestamp) calcola
+  `lag1=net.shift(1)`, `lag48=net.shift(48)`, `roll6=net.shift(1).rolling(6).mean()`, `hour` dal timestamp,
+  e il `target`; concatena e fa `dropna` (le prime 48 righe per nodo). Il groupby evita che i lag
+  "sconfinino" da un nodo all'altro.
+- **`temporal_split(feat, split)`** — taglia in train/test sulla data (`< split` / `>= split`).
+- **`train_tree(tr, max_depth=4, seed=42)`** — `DecisionTreeClassifier(max_depth=4, class_weight='balanced')`.
+  `balanced` perché le classi sono sbilanciate (il deficit domina); `max_depth=4` = albero **interpretabile
+  e portabile**.
+- **`baseline_lag48(df)`** — baseline naïve: la classe di `lag48` (persistenza giornaliera) → la soglia che
+  l'albero deve battere.
+- **`export_header(clf, out_h, meta)`** — il **cuore del porting**: `emlearn.convert(clf, method='inline',
+  dtype='float')` + `cmodel.save(file=out_h, name='energy_model')` genera l'header C; poi vi **antepone** un
+  commento di metadati (modello, feature *in ordine*, accuratezza, semantica dell'output). `method='inline'`
+  → header autocontenuto (solo `#include <stdint.h>`); `dtype='float'` → soglie/feature restano in `float`
+  (i nostri kWh hanno decimali: la quantizzazione `int16` del metodo *loadable* li romperebbe).
+- **`run(csv, …)`** — esegue la pipeline (load → features → split → train) e calcola le metriche
+  (accuratezza albero vs baseline, matrice di confusione).
+- **`main()`** — argparse (`--csv/--out-h/--also/--max-depth/--split`), invoca `run`, scrive `model.h` nei
+  due path e stampa il riepilogo.
+
+### 10bis.3 `ml/train.ipynb` — cella per cella (consegna Colab)
+Il notebook è l'equivalente "narrato" dello script, **richiesto dal bando** (con dataset + licenza). Ordine:
+1. **Markdown** — titolo, workflow LAB 02, **dataset Ausgrid + licenza CC BY 3.0 AU + link**.
+2. `!pip install -q emlearn scikit-learn pandas matplotlib` (per Colab).
+3. **Import** (`pandas`, `numpy`, `matplotlib`, `sklearn.tree`/`metrics`, `emlearn`).
+4. **Load** `nodes.csv` (prova più path: locale, `/content`, ecc.) e mostra periodo/righe.
+5. **Feature + target** (`label`/`build_features` come §10bis.1) + distribuzione delle classi.
+6. **Split temporale** (train/test sulla data).
+7. **Baseline** `lag48` (accuratezza di riferimento).
+8. **Albero** + `classification_report` (precision/recall per classe).
+9. **`ConfusionMatrixDisplay.from_predictions(...)`** (una riga, niente plot a mano).
+10. **`feature_importances_`** (si vede che domina `lag1`) e **`export_text(clf)`** (l'albero in chiaro).
+11. **Conversione**: `emlearn.convert(clf, method='inline', dtype='float').save('model.h', name='energy_model')`
+    → stampa il `model.h` generato. In Colab: scarica `model.h` e copialo in `firmware/prosumer/`.
+12. **Markdown** — nota sulla parità Python↔C.
+
+### 10bis.4 `model.h` — cosa genera emlearn
+Header **autocontenuto** (`#include <stdint.h>`), tre simboli:
+- **`energy_model_tree_0(const float *features, int32_t n)`** (`static inline`) — l'albero come **cascata di
+  `if/else`** sui valori `features[0..3]` = `{lag1, lag48, roll6, hour}` (le soglie sono i `float` imparati,
+  es. `features[0] < -0.069500f`); ritorna l'indice di classe della foglia.
+- **`energy_model_predict(const float *features, int32_t n)`** — l'API usata dal firmware: con un solo
+  albero, raccoglie il "voto" e ritorna la classe (0/1/2). È ciò che `ml_class_next()` chiama (§9.2bis).
+- **`energy_model_predict_proba(...)`** — variante con probabilità (non usata sul nodo).
+
+> **Nota build (firmware):** col metodo `inline` **non** serve aggiungere emlearn ai `MODULES`/`-lm` del
+> Makefile (header autocontenuto). Il codice generato ha un parametro non usato (`features_length`) → il
+> `Makefile` aggiunge `CFLAGS += -Wno-unused-parameter` per non rompere la build se i warning sono errori.
+
+### 10bis.5 Verifica di parità (perché ci fidiamo del porting)
+Si compila `model.h` in un piccolo harness C, gli si danno le feature del **test set** e si confrontano le
+predizioni con `clf.predict()` di scikit-learn: **0 disallineamenti su 70.080 campioni** di test + **0 su
+2.688 slot embeddati** (4 nodi × 672). Quindi l'albero "a bordo" decide **esattamente** come quello
+addestrato in Python — la conversione non introduce deriva. (Accuratezza test: **0.818**, baseline lag48
+0.797.)
+
+---
+
 ## 11. Le decisioni chiave (e il perché)
 
 - **Mote `cooja` (nativo), non Sky/Z1:** MQTT client + CoAP server + CoAP client insieme non entrano
@@ -815,7 +897,7 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 - **Cloud in Java** (Paho+Californium): scelta del gruppo; il lab mostrava Paho anche in Python.
 - **Nodi con `printf` + `etimer`** (non le macro `LOG_*`): stile dei lab Righetti.
 - **Dati embeddati nel firmware** (array C per nodo): simulazione autocontenuta e riproducibile.
-- **ML → albero poco profondo → `if/else` in C**: la decisione è a bordo, senza librerie pesanti.
+- **ML → albero poco profondo, convertito con emlearn (LAB 02) → funzione C di soli confronti** (`model.h`): la decisione è a bordo, senza librerie ML pesanti a runtime.
 - **JSON di default, CBOR come leva adattiva** sotto congestione (encoding motivato dal caso d'uso).
 - **Latenza = RTT del CoAP CON lato cloud** (`System.nanoTime()` attorno alla richiesta Californium):
   un solo orologio, niente confronto ambiguo tra clock del mote e dell'host.

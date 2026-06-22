@@ -166,20 +166,34 @@ net_at(int s)
   return cons_data[idx][s] - gen_data[idx][s];
 }
 /*---------------------------------------------------------------------------*/
-/* Fase 3.6 — classe ML del PROSSIMO slot, decisa a bordo da model.h. Le feature
- * (lag1, lag48, roll6, hour) si ricavano dai dati embeddati; predict_class() è
- * l'albero addestrato in ml/train.ipynb portato a cascata di if/else. La
+/* Stringa di classe dall'indice ritornato dal modello (ordine emlearn:
+ * 0=surplus, 1=neutro, 2=deficit). */
+static const char *
+class_name(int cls)
+{
+  switch(cls) {
+  case 0:  return "surplus";
+  case 2:  return "deficit";
+  default: return "neutro";
+  }
+}
+/*---------------------------------------------------------------------------*/
+/* Fase 3.6 — classe ML del PROSSIMO slot, decisa a bordo. Le feature
+ * (lag1, lag48, roll6, hour, IN QUEST'ORDINE) si ricavano dai dati embeddati; il
+ * modello (model.h, generato da emlearn — come il LAB 02) è valutato con
+ * energy_model_predict(): solo confronti, nessuna dipendenza runtime. La
  * decisione è del nodo (requisito "ML a bordo che decide autonomamente"). */
 static const char *
 ml_class_next(void)
 {
   int p = (int)slot + 1;                 /* slot da prevedere */
-  float lag1 = net_at(p - 1);
-  float lag48 = net_at(p - 48);
-  float roll6 = (net_at(p - 1) + net_at(p - 2) + net_at(p - 3) +
-                 net_at(p - 4) + net_at(p - 5) + net_at(p - 6)) / 6.0f;
-  int hour = (p % 48) / 2;               /* 48 slot semiorari/giorno -> ora [0..23] */
-  return class_name(predict_class(lag1, lag48, roll6, hour));
+  float feat[4];
+  feat[0] = net_at(p - 1);               /* lag1  */
+  feat[1] = net_at(p - 48);              /* lag48 */
+  feat[2] = (net_at(p - 1) + net_at(p - 2) + net_at(p - 3) +
+             net_at(p - 4) + net_at(p - 5) + net_at(p - 6)) / 6.0f;  /* roll6 */
+  feat[3] = (float)((p % 48) / 2);       /* hour [0..23] */
+  return class_name(energy_model_predict(feat, 4));
 }
 /*---------------------------------------------------------------------------*/
 /* Formatta un valore in kWh come decimale a 3 cifre ("S.mmm"), con aritmetica
