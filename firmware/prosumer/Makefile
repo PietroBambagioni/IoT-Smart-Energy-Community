@@ -22,13 +22,14 @@ MODULES_REL += ./resources
 # sono trattati come errori.
 CFLAGS += -Wno-unused-parameter
 
-# Build hardware (TARGET=nrf, nRF52840): le toolchain arm-none-eabi recenti
-# (binutils >= 2.39) emettono "LOAD segment with RWX permissions"; Contiki-NG lo
-# rende fatale (-Wl,--fatal-warnings) e la sua guardia aggiunge --no-warn-rwx-segments
-# solo per GCC 12/13, non per le versioni piu' nuove. Lo silenziamo qui per il solo
-# target hardware (e' un artefatto del linker, non un problema di correttezza). Su
-# cooja (linker nativo) non si applica.
-ifeq ($(TARGET),nrf)
+# Build hardware (dongle nRF52840, target `nrf52840` come nei lab Righetti, o il
+# piu' recente `nrf`): le toolchain arm-none-eabi recenti (binutils >= 2.39) emettono
+# "LOAD segment with RWX permissions"; Contiki-NG lo rende fatale (-Wl,--fatal-warnings)
+# e la sua guardia aggiunge --no-warn-rwx-segments solo per GCC 12/13, non per le
+# versioni piu' nuove (qui ARM GNU 15.2). Lo silenziamo per i target hardware (e' un
+# artefatto del linker, non un problema di correttezza). Su cooja (linker nativo) non
+# si applica.
+ifneq ($(filter nrf nrf52840,$(TARGET)),)
 LDFLAGS += -Wl,--no-warn-rwx-segments
 endif
 

@@ -13,8 +13,10 @@ import com.comunita.db.Db;
 import com.comunita.mqtt.MqttIngest;
 
 import org.eclipse.californium.core.CoapServer;
+import org.eclipse.californium.core.config.CoapConfig;
 import org.eclipse.californium.core.network.CoapEndpoint;
 import org.eclipse.californium.elements.config.Configuration;
+import org.eclipse.californium.elements.config.UdpConfig;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -117,6 +119,11 @@ public final class App {
                                               NodeAddressRegistry addresses,
                                               IdAllocator allocator)
             throws Exception {
+        // Californium 3.x registra i moduli di configurazione via inizializzatori
+        // statici: vanno forzati prima di getStandard(), altrimenti la config e' vuota
+        // -> IllegalStateException "Configuration contains no definitions!".
+        CoapConfig.register();
+        UdpConfig.register();
         Configuration coapCfg = Configuration.getStandard();
         CoapEndpoint endpoint = new CoapEndpoint.Builder()
                 .setInetSocketAddress(

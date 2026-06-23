@@ -16,8 +16,13 @@
 #define UIP_CONF_TCP 1
 
 /* Fase 2 (CoAP server+client): config dal Lab 7 (Righetti). */
+/* 256, non 64: il payload di registrazione §4.1 (POST /registry) e' ~114 byte; con
+ * 64 il client CoAP del nodo troncava il body a meta' dell'array "res" -> la cloud
+ * scartava il JSON ("Unexpected end-of-input ... Device[\"res\"]") e il nodo non
+ * riceveva mai l'id. 256 fa stare l'intero payload in un solo messaggio (copre anche
+ * le risposte /neighbors piu' lunghe). */
 #undef REST_MAX_CHUNK_SIZE
-#define REST_MAX_CHUNK_SIZE 64
+#define REST_MAX_CHUNK_SIZE 256
 #undef COAP_MAX_OPEN_TRANSACTIONS
 #define COAP_MAX_OPEN_TRANSACTIONS 4
 /* Tabelle vicini/rotte: comunita' >=4 nodi e scoperta RPL del peer (Fase 2.3). */
