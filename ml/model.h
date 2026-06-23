@@ -1,11 +1,3 @@
-/* model.h - classificatore ML di bordo (Fase 3.6).
- * Generato da ml/export_model.py via emlearn (come LAB 02 Vallati) - NON modificare a mano.
- * Dataset: Ausgrid Solar home electricity data (CC BY 3.0 AU).
- * Modello: DecisionTree max_depth=6; feature ['lag1', 'lag48', 'roll6', 'hour'] (in QUEST'ordine).
- * Accuratezza test: albero=0.843 (baseline lag48=0.825).
- * Inferenza: int32_t energy_model_predict(const float *features, int32_t n)
- *   -> 0=surplus, 1=neutro, 2=deficit.
- */
 
 
 
