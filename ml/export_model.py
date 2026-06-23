@@ -66,7 +66,7 @@ def temporal_split(feat, split=SPLIT_DATE):
     return feat[feat["timestamp"] < cut], feat[feat["timestamp"] >= cut]
 
 
-def train_tree(tr, max_depth=4, seed=42):
+def train_tree(tr, max_depth=6, seed=42):
     clf = DecisionTreeClassifier(max_depth=max_depth, random_state=seed,
                                  class_weight="balanced")
     clf.fit(tr[FEATURES], tr["target"])
@@ -95,7 +95,7 @@ def export_header(clf, out_h, meta):
     Path(out_h).write_text(hdr + body)
 
 
-def run(csv, max_depth=4, split=SPLIT_DATE):
+def run(csv, max_depth=6, split=SPLIT_DATE):
     df = pd.read_csv(csv, parse_dates=["timestamp"])
     feat = build_features(df)
     tr, te = temporal_split(feat, split)
@@ -114,7 +114,7 @@ def main():
     ap.add_argument("--csv", default="data/processed/nodes.csv")
     ap.add_argument("--out-h", default="ml/model.h")
     ap.add_argument("--also", default="firmware/prosumer/model.h")
-    ap.add_argument("--max-depth", type=int, default=4)
+    ap.add_argument("--max-depth", type=int, default=6)
     ap.add_argument("--split", default=SPLIT_DATE)
     args = ap.parse_args()
     clf, te, meta = run(args.csv, args.max_depth, args.split)

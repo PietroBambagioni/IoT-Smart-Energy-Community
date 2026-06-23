@@ -33,6 +33,7 @@
 #include "coap-engine.h"
 #include "coap-blocking-api.h"
 #include "dev/leds.h"
+#include "dev/button-hal.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -53,8 +54,10 @@
 /* Un nuovo slot dati + una telemetria ogni 2 s di sim (1 giorno ~ 96 s). */
 #define SLOT_INTERVAL           (CLOCK_SECOND * 2)
 
-/* Soglia di classe in Wh/slot (== epsilon = 0.05 kWh del piano).
- * Placeholder finché in Fase 3 non arriva model.h con la decisione ML. */
+/* Soglia in Wh/slot (== epsilon = 0.05 kWh del piano): floor minimo della
+ * quantità chiesta nella negoziazione anticipata e soglia delle notifiche
+ * Observe /surplus. La DECISIONE di classe (surplus/neutro/deficit) la prende il
+ * modello ML a bordo (model.h), non una soglia. */
 #define EPS_WH                  50
 
 /* Soglia di variazione del surplus (Wh) oltre la quale si notificano gli
@@ -122,7 +125,8 @@ static unsigned idx;        /* indice nei dati: 0..N_NODES-1 */
 static unsigned node_num;   /* id logico assegnato dalla cloud: 1..N (0 = non assegnato) */
 static unsigned slot;       /* slot temporale corrente nei dati */
 static unsigned seq;        /* contatore monotòno per nodo → base del PDR */
-static int last_net_wh;     /* net dell'ultima telemetria (Wh) → innesco negoziazione */
+static int last_net_wh;     /* net dell'ultima telemetria (Wh) → /surplus, telemetria */
+static int g_pred_cls;      /* ultima classe prevista dal modello ML (0/1/2) → innesco decisione */
 static bool registered;     /* registrazione MQTT già pubblicata (§4.1, 2.4) */
 static int last_surplus_wh; /* ultimo surplus notificato via Observe (Wh, 2.7) */
 static bool surplus_obs_init; /* prima notifica Observe ancora da inviare (2.7) */
@@ -151,10 +155,18 @@ static int slots_since_status;           /* slot dall'ultimo comando cloud → w
 static int g_assigned_id;                /* id ricevuto nella risposta al POST /registry */
 static bool g_register_ok;               /* la POST /registry ha avuto risposta con id valido */
 
+/* Bottone (requisito "bottone E LED sui sensori") — OVERRIDE/ISLANDING manuale.
+ * Una pressione del tasto utente isola il nodo: forza la sorgente a battery
+ * (LED giallo), blocca i comandi /source della cloud e sospende la negoziazione
+ * P2P; una seconda pressione rilascia l'override e torna al controllo cloud. */
+static bool g_override;                   /* true: islanding manuale attivo */
+
 PROCESS(prosumer_process, "Prosumer node (data + MQTT)");
 PROCESS(negotiate_process, "Prosumer CoAP negotiation");
 PROCESS(register_process, "Prosumer CoAP registration");
-AUTOSTART_PROCESSES(&prosumer_process, &negotiate_process, &register_process);
+PROCESS(button_process, "Prosumer button (override/islanding)");
+AUTOSTART_PROCESSES(&prosumer_process, &negotiate_process, &register_process,
+                    &button_process);
 
 /*---------------------------------------------------------------------------*/
 /* net (kWh) di uno slot della serie embeddata, con wrap ciclico (la finestra
@@ -166,25 +178,31 @@ net_at(int s)
   return cons_data[idx][s] - gen_data[idx][s];
 }
 /*---------------------------------------------------------------------------*/
-/* Stringa di classe dall'indice ritornato dal modello (ordine emlearn:
- * 0=surplus, 1=neutro, 2=deficit). */
+/* Indici di classe del modello (ordine emlearn). ML_DEFICIT innesca la decisione
+ * di negoziazione anticipata (vedi ml_predict_next / main loop). */
+#define ML_SURPLUS  0
+#define ML_NEUTRO   1
+#define ML_DEFICIT  2
+/* Stringa di classe dall'indice ritornato dal modello. */
 static const char *
 class_name(int cls)
 {
   switch(cls) {
-  case 0:  return "surplus";
-  case 2:  return "deficit";
-  default: return "neutro";
+  case ML_SURPLUS: return "surplus";
+  case ML_DEFICIT: return "deficit";
+  default:         return "neutro";
   }
 }
 /*---------------------------------------------------------------------------*/
-/* Fase 3.6 — classe ML del PROSSIMO slot, decisa a bordo. Le feature
+/* Fase 3.6 — classe ML del PROSSIMO slot, DECISA A BORDO. Le feature
  * (lag1, lag48, roll6, hour, IN QUEST'ORDINE) si ricavano dai dati embeddati; il
  * modello (model.h, generato da emlearn — come il LAB 02) è valutato con
  * energy_model_predict(): solo confronti, nessuna dipendenza runtime. La
- * decisione è del nodo (requisito "ML a bordo che decide autonomamente"). */
-static const char *
-ml_class_next(void)
+ * previsione è memorizzata in g_pred_cls: la telemetria la pubblica come `cls` e
+ * la decisione di negoziazione anticipata (main loop) la usa come innesco — così
+ * il valore pubblicato e quello che muove il comportamento sono lo STESSO. */
+static int
+ml_predict_next(void)
 {
   int p = (int)slot + 1;                 /* slot da prevedere */
   float feat[4];
@@ -193,7 +211,26 @@ ml_class_next(void)
   feat[2] = (net_at(p - 1) + net_at(p - 2) + net_at(p - 3) +
              net_at(p - 4) + net_at(p - 5) + net_at(p - 6)) / 6.0f;  /* roll6 */
   feat[3] = (float)((p % 48) / 2);       /* hour [0..23] */
-  return class_name(energy_model_predict(feat, 4));
+  g_pred_cls = energy_model_predict(feat, 4);
+  return g_pred_cls;
+}
+/* Stringa della classe prevista (per la telemetria); aggiorna g_pred_cls. */
+static const char *
+ml_class_next(void)
+{
+  return class_name(ml_predict_next());
+}
+/* Stima della magnitudine del deficit PREVISTO (Wh) per il prossimo slot, dalla
+ * feature lag48 (net alla stessa mezz'ora di ieri): è un proxy on-board della
+ * PREVISIONE, non il dato misurato. Floor a EPS_WH (il modello prevede deficit →
+ * si chiede almeno la soglia). Usata quando la decisione ML innesca la
+ * negoziazione anticipata. */
+static int
+forecast_deficit_wh(void)
+{
+  float lag48 = net_at((int)slot + 1 - 48);
+  int wh = (int)(lag48 * 1000.0f + (lag48 >= 0.0f ? 0.5f : -0.5f));
+  return wh < EPS_WH ? EPS_WH : wh;
 }
 /*---------------------------------------------------------------------------*/
 /* Formatta un valore in kWh come decimale a 3 cifre ("S.mmm"), con aritmetica
@@ -275,6 +312,32 @@ void
 prosumer_on_allocate(const char *from, const char *to, const char *amount)
 {
   printf("CoAP /allocate: from=%s to=%s amount=%s kWh\n", from, to, amount);
+}
+/* Override manuale (bottone) attivo? Letto da res-source.c per rifiutare i
+ * comandi /source della cloud mentre il nodo è islanded. */
+bool
+prosumer_override_active(void)
+{
+  return g_override;
+}
+/* Commuta l'override islanding (chiamata dal button_process). ON: forza battery
+ * + LED giallo (il nodo gira sulla propria batteria, isolato da rete e
+ * comunità). OFF: torna alla sorgente di default (grid) e riaccetta i comandi
+ * della cloud. Imposta active_source/LED direttamente (stesso file): tiene il
+ * log del bottone distinto da quello del comando CoAP /source. */
+static void
+toggle_override(void)
+{
+  g_override = !g_override;
+  if(g_override) {
+    active_source = "battery";
+    leds_set(LEDS_YELLOW);
+    printf("BUTTON: override ON -> islanding (battery); comandi cloud ignorati\n");
+  } else {
+    active_source = "grid";
+    leds_set(LEDS_RED);
+    printf("BUTTON: override OFF -> torno al controllo cloud (grid)\n");
+  }
 }
 /*---------------------------------------------------------------------------*/
 /* Rete operativa: indirizzo globale preferito + default route presenti.      */
@@ -549,7 +612,7 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
     if(msg != NULL && strcmp(msg->topic, status_topic) == 0) {
       slots_since_status = 0;   /* la cloud è viva → resetta il watchdog */
       if(parse_status((const char *)msg->payload_chunk, (int)msg->payload_length)
-         && !negotiating) {
+         && !negotiating && !g_override) {
         g_have_target = true;   /* negozia verso l'indirizzo indicato */
         g_deficit_wh = g_status_amount_wh > 0 ? g_status_amount_wh : last_net_wh;
         negotiating = true;
@@ -650,19 +713,24 @@ PROCESS_THREAD(prosumer_process, ev, data)
         /* Una telemetria per slot: pubblica e avanza il tempo simulato. */
         if(etimer_expired(&pub_timer)) {
           if(mqtt_ready(&conn)) {
-            publish_telemetry();
+            publish_telemetry();   /* aggiorna anche g_pred_cls (previsione ML) */
             /* Fase 3 — la negoziazione è guidata dalla cloud (community/<id>/status,
-             * gestito in mqtt_event). Fallback P2P autonomo: se non arriva un comando
-             * dalla cloud da WATCHDOG_SLOTS slot ed il nodo è in deficit, rinegozia
-             * da solo iterando la neighbor table (logica 2.3). */
+             * gestito in mqtt_event). Regime AUTONOMO (cloud silente da WATCHDOG_SLOTS):
+             * la DECISIONE di negoziare è presa DALL'ML A BORDO, non dal dato misurato.
+             * Se il modello PREVEDE deficit per il prossimo slot (g_pred_cls==ML_DEFICIT),
+             * il nodo cerca un donatore IN ANTICIPO, prima che il deficit si manifesti
+             * (requisito di bando: "forecasting some metrics and making a decision …
+             * directly on the IoT device"). Senza l'ML il nodo non avrebbe questo
+             * innesco: la previsione muove davvero il comportamento. La quantità è
+             * stimata dalla previsione (forecast_deficit_wh, da lag48), non dalla misura. */
             slots_since_status++;
-            if(last_net_wh > EPS_WH && !negotiating &&
+            if(g_pred_cls == ML_DEFICIT && !negotiating && !g_override &&
                slots_since_status > WATCHDOG_SLOTS) {
-              printf("watchdog: nessun comando cloud da %d slot -> fallback autonomo\n",
-                     slots_since_status);
-              g_deficit_wh = last_net_wh;
+              g_deficit_wh = forecast_deficit_wh();
               g_have_target = false;   /* modalità autonoma (neighbor table) */
               negotiating = true;
+              printf("ML: previsto deficit prossimo slot -> negoziazione anticipata (%d Wh, "
+                     "cloud silente da %d slot)\n", g_deficit_wh, slots_since_status);
               process_poll(&negotiate_process);
             }
             /* Ri-registrazione se la cloud tace a lungo: l'id vive nella RAM del nodo,
@@ -844,6 +912,44 @@ PROCESS_THREAD(register_process, ev, data)
       /* Cloud non raggiungibile: backoff e riprova (il nodo resta in silenzio). */
       etimer_set(&backoff, REGISTER_BACKOFF);
       PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_TIMER && data == &backoff);
+    }
+  }
+
+  PROCESS_END();
+}
+/*---------------------------------------------------------------------------*/
+/* Bottone — process dedicato, stile del lab dei prof (file_prof/Righetti,
+ * "IOT_Lab_2", esempio button_hal): reagisce agli eventi del button-hal
+ * (pressione, rilascio, periodico mentre è tenuto premuto). Il tasto UTENTE è
+ * l'override/islanding del nodo: ogni rilascio commuta l'override ON/OFF.
+ * Process separato (come negotiate/register): non tocca la macchina a stati
+ * MQTT; gli eventi del button-hal sono consegnati a tutti i process, ma gli
+ * altri filtrano su TIMER/POLL e li ignorano. */
+PROCESS_THREAD(button_process, ev, data)
+{
+  PROCESS_BEGIN();
+
+  printf("BUTTON: process attivo (tasto utente = override/islanding)\n");
+
+  while(1) {
+    PROCESS_WAIT_EVENT();
+
+    if(ev == button_hal_press_event) {
+      button_hal_button_t *btn = (button_hal_button_t *)data;
+      printf("BUTTON: press (%s)\n", BUTTON_HAL_GET_DESCRIPTION(btn));
+
+    } else if(ev == button_hal_release_event) {
+      button_hal_button_t *btn = (button_hal_button_t *)data;
+      printf("BUTTON: release (%s), durata %u s\n",
+             BUTTON_HAL_GET_DESCRIPTION(btn), btn->press_duration_seconds);
+      if(btn->unique_id == BUTTON_HAL_ID_USER_BUTTON) {
+        toggle_override();
+      }
+
+    } else if(ev == button_hal_periodic_event) {
+      button_hal_button_t *btn = (button_hal_button_t *)data;
+      printf("BUTTON: periodic, %u s (%s)\n",
+             btn->press_duration_seconds, BUTTON_HAL_GET_DESCRIPTION(btn));
     }
   }
 

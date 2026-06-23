@@ -42,8 +42,8 @@ python3 ml/export_model.py --csv data/processed/nodes.csv \
 
 **Parità Python↔C (già verificata, ripetibile):** compilare un harness che include
 `model.h`, dargli in pasto le feature del test set e confrontare con `clf.predict()`.
-Atteso: **0 disallineamenti** (verificato su 70.080 campioni di test + 2.688 slot
-embeddati, vedi sezione "validazione offline" in fondo).
+Atteso: **0 disallineamenti** (verificato su 262.800 campioni + 3.360 slot
+embeddati (5 nodi × 672), vedi sezione "validazione offline" in fondo).
 
 **Test in Cooja:**
 
@@ -265,13 +265,16 @@ neighbors node 1 (fd00::201:1:1:1):
 Senza Cooja/MySQL, queste verifiche girano su host e sono già passate:
 
 - **ML — parità Python↔C:** `model.h` compilato con `gcc -Wall -Wextra` (pulito) e
-  confrontato con `clf.predict()` su **70.080** campioni di test → **0** mismatch.
+  confrontato con `clf.predict()` su **262.800** campioni (tutte le righe feature) → **0** mismatch.
 - **Firmware — feature di bordo:** harness che include `node_data.h` + `model.h` e
-  replica `net_at`/feature di `prosumer.c` su tutti i **2.688** slot embeddati
-  (4 nodi × 672): differenza massima feature **6.7e-7**, **0** mismatch di classe
-  vs scikit-learn → l'indicizzazione `lag1/lag48/roll6/hour` del firmware è corretta.
+  replica `net_at`/feature di `prosumer.c` su tutti i **3.360** slot embeddati
+  (5 nodi × 672): **0** mismatch di classe vs scikit-learn → l'indicizzazione
+  `lag1/lag48/roll6/hour` del firmware è corretta.
+- **Decisione ML-driven:** la previsione di deficit (`g_pred_cls==ML_DEFICIT`) innesca la
+  negoziazione anticipata; simulazione su `node_data.h`: i 4 consumatori prevedono deficit
+  nel 63–92% degli slot, il donatore Customer 6 nello 0% → comportamento coerente per nodo.
 - **Notebook:** `ml/train.ipynb` eseguito end-to-end (nbconvert) senza errori,
-  rigenera lo stesso `model.h` (accuratezza test 0.818 vs baseline 0.797).
+  rigenera lo stesso `model.h` (accuratezza test 0.843 vs baseline 0.825).
 
 La build Java (`mvn package`, 9/9 test) va eseguita sulla macchina con JDK 17 +
 Maven: la sandbox di sviluppo ha solo un JRE 11 e niente accesso a Maven Central.

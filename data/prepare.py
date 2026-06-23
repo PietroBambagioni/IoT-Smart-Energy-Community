@@ -9,7 +9,7 @@ Pipeline: merge CSV → SELEZIONE Customer (prima del melt) → wide→long
           → pivot GC/CL/GG → timestamp robusto → net_load = GC + CL − GG.
 
 Nota memoria: il melt su tutti i ~300 Customer espande ~808k righe × 48 = ~39M
-righe e satura la RAM (OOM). Si filtrano quindi i 4 Customer scelti PRIMA del
+righe e satura la RAM (OOM). Si filtrano quindi i 5 Customer scelti PRIMA del
 melt (§4.5 / rischio §11 del piano): il melt lavora su poche migliaia di righe.
 
 Trappole Ausgrid gestite (i file reali divergono dalle note ufficiali 2014):
@@ -26,7 +26,7 @@ Dataset: Ausgrid Solar home electricity data — licenza CC BY 3.0 AU.
 
 Uso:
   python data/prepare.py --raw data/raw --out data/processed \
-      --header firmware/prosumer/node_data.h --customers 1,3,299,300 --n-slots 672 [--csv]
+      --header firmware/prosumer/node_data.h --customers 1,3,299,300,6 --n-slots 672 [--csv]
 """
 
 from __future__ import annotations
@@ -45,11 +45,16 @@ CATEGORIES = ["GC", "CL", "GG"]
 # Le colonne orarie hanno etichette tipo "0:30", "1:00", ..., "0:00" (48 intervalli da 30 min).
 TIME_RE = re.compile(r"^\d{1,2}:\d{2}$")
 
-# Nodi prosumer del progetto: 4 Customer Ausgrid con serie 2010–2013 completa (1096 giorni),
+# Nodi prosumer del progetto: 5 Customer Ausgrid con serie 2010–2013 completa (1096 giorni),
 # FISSATI per riproducibilità. La selezione per "completezza" è ambigua (decine di Customer
 # hanno copertura piena → pari merito): pinnarli rende l'output deterministico e identico tra
 # le run. L'ordine della lista = mappatura sui nodi 1..N (Customer 1→nodo1, 3→nodo2, ...).
-PINNED_CUSTOMERS = [1, 3, 299, 300]
+# Customer 6 (5° nodo) è un DONATORE NETTO nella finestra invernale (genera ~50 / consuma
+# ~27 kWh in 14 gg): introduce surplus reale → la negoziazione P2P/closed-loop si attiva
+# (con i soli 4 originari, tutti consumatori, gli scambi erano pochi). I 6 dongle dell'esame
+# = 5 prosumer + 1 border router. Aggiungere un nodo NON cambia gli array dei nodi 1–4
+# (stessa finestra 2010-07-01→07-14): verificato byte-per-byte.
+PINNED_CUSTOMERS = [1, 3, 299, 300, 6]
 
 
 def _find_header_row(path: Path) -> int:

@@ -124,8 +124,14 @@ Scoperte dallo scan del dataset (`data/raw/Solar home 2010-2011.csv`, finestra e
 1. **I 4 Customer attuali (1,3,299,300) sono tutti richiedenti netti** (net 14gg:
    +413, +255, +698, +409 kWh) → nessun donatore → a runtime tutti cadevano sulla rete.
 2. **La finestra è luglio = inverno australiano (Sydney)** → PV bassissimo, consumi alti →
-   quasi tutti in deficit **per struttura**. I donatori esistenti (191, 6, 81) lo sono solo
+   quasi tutti in deficit **per struttura**. I donatori più forti (191, 81) lo sono solo
    perché **case quasi vuote** (consumo ~0), non per grande PV invernale.
+
+> **Risolto (giugno 2026):** aggiunto **Customer 6 come 5° nodo** (`N_NODES=5`) — è il donatore
+> netto invernale **più realistico** (consuma ~27 e genera ~50 kWh in 14 gg, ha anche il carico
+> controllato CL), non una casa vuota. Ora c'è surplus reale e la negoziazione/closed-loop si
+> attiva (scambi sulla finestra: 123→174 slot, 44→71 kWh). Analisi completa e confronto candidati
+> in **`docs/scelta_nodi_dataset.md`**. Resta opzionale la finestra estiva per più donatori.
 
 → Conseguenza: scegliere i Customer è **necessario ma non sufficiente**. La leva maggiore per
 una demo viva è **spostare la finestra all'estate** (Dic–Gen: PV alto → surplus reale).

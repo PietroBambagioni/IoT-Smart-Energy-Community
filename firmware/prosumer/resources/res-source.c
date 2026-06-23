@@ -24,7 +24,17 @@ res_put_handler(coap_message_t *request, coap_message_t *response,
 {
   const char *src = NULL;
   char sb[16] = {0};
-  int n = coap_get_post_variable(request, "source", &src);
+  int n;
+
+  /* Override manuale (bottone): il nodo è islanded sulla propria batteria → il
+   * comando della cloud non può cambiare la sorgente. 5.03 = temporaneamente
+   * non disponibile (la cloud riproverà quando l'override sarà rilasciato). */
+  if(prosumer_override_active()) {
+    coap_set_status_code(response, SERVICE_UNAVAILABLE_5_03);
+    return;
+  }
+
+  n = coap_get_post_variable(request, "source", &src);
 
   if(n > 0 && n < (int)sizeof(sb)) {
     memcpy(sb, src, n);

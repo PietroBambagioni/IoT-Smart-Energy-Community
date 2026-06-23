@@ -11,7 +11,7 @@
 > dinamica MQTT+CoAP → `devices`, `/surplus` Observable (validato a runtime con `coap-client -L 17`);
 > **Fase 3 — anello cloud closed-loop + CLI (3.5) + ML a bordo (3.6) ✅**: matching greedy + policy
 > commutabile + invio comandi (status MQTT + `PUT /source`) + persistenza `actuators` + loop schedulato
-> in `App`; CLI picocli e classe ML `model.h` ora fatti e validati offline (parità Python↔C 0/70080); il
+> in `App`; CLI picocli e classe ML `model.h` ora fatti e validati offline (parità Python↔C 0/262800); il
 > **nodo reagisce a `community/<id>/status`** (P2P guidato dalla cloud) con **watchdog** di fallback autonomo →
 > **M3 🟡 quasi completa** (+ **id dinamico assegnato dalla cloud, 3.9** ✅ — firmware unico per qualsiasi N, vedi §6bis). Prossimo: **bottone** (override), test runtime
 > in Cooja, build Java su JDK17; poi Fasi 4–5 (stress + adattivi; report/demo). Il codice cloud è spiegato
@@ -151,6 +151,11 @@ puntuale (CON + Observe). Inoltre CoAP deve essere **sia server sia client** sul
 ### 3.7 Machine Learning a bordo (edge ML)
 - Idea: la **decisione** (sarò in surplus/neutro/deficit nel prossimo intervallo?) è presa **sul
   nodo**, senza chiedere a un server (requisito del bando: ML che decide autonomamente sul device).
+- **E quella decisione muove un comportamento**: se il modello prevede *deficit* per il prossimo
+  slot, il nodo — in regime autonomo — **negozia energia in anticipo** (cerca un donatore prima che
+  il deficit si manifesti), invece di reagire al dato misurato. È la parte *"forecasting some metrics
+  and making a decision … directly on the IoT device"* del bando: la previsione non è solo un campo
+  di telemetria, è l'innesco di un'azione.
 - **Formulazione:** classificazione a **3 classi** (surplus/neutro/deficit) sul `net_load` del prossimo
   slot, con soglia ε. Feature: lag temporali (valore di ieri stesso orario, media recente), ora, giorno.
 - **Pipeline:** si addestra **in Colab** (scikit-learn) un **albero decisionale poco profondo**; poi si
@@ -241,9 +246,10 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 > watchdog di fallback autonomo; l'id logico è assegnato dalla cloud alla registrazione (§6bis) →
 > **M3 🟡 quasi completa** (restano il **bottone** e i **test runtime** in Cooja).
 
-- **1.1–1.2 — Dati pronti.** `prepare.py` produce `nodes.parquet` (210.432 righe) e `node_data.h`
-  (4 nodi × 672 slot = 2 settimane). *Teoria:* preparazione dati + "embedding" della serie nel firmware
-  per una simulazione autocontenuta. *Fix:* selezione nodi prima del melt → niente OOM.
+- **1.1–1.2 — Dati pronti.** `prepare.py` produce `nodes.parquet` (263.040 righe) e `node_data.h`
+  (5 nodi × 672 slot = 2 settimane; il 5° = Customer 6 è un donatore). *Teoria:* preparazione dati +
+  "embedding" della serie nel firmware per una simulazione autocontenuta. *Fix:* selezione nodi prima del
+  melt → niente OOM.
 - **1.3 — Nodo minimo.** `prosumer.c`: legge `node_data.h`, su `etimer` avanza di slot, calcola `net`
   e lo stampa con `printf`. *Teoria:* struttura `PROCESS`/`etimer` di Contiki (stile Lab 3 Righetti).
 - **1.4 — MQTT sul nodo** ✅ validato in Cooja. Il nodo diventa **client MQTT**: macchina a stati
@@ -317,9 +323,10 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
   Cooja da spuntare). **(2.3)** `negotiate_process` ora itera la *neighbor table* IPv6/RPL e ricostruisce
   l'indirizzo globale del vicino (prefisso /64 locale + IID, `peer_global_from_nbr`) → **portabile nRF52840**,
   niente più IID Cooja hardcoded. **(3.6)** `ml/train.ipynb` (Colab) + `ml/export_model.py` addestrano un
-  albero `max_depth=4` (feature `lag1/lag48/roll6/hour`, split temporale) → `model.h`; `prosumer.c` mette in
-  telemetria `cls = ml_class_next()` (decisione sul nodo). Parità Python↔C **0/70080**, feature di bordo
-  **0 mismatch su 2688 slot**; albero 0.818 vs baseline 0.797. **(3.5)** `cli/Cli.java` (picocli):
+  albero `max_depth=6` (feature `lag1/lag48/roll6/hour`, split temporale) → `model.h`; `prosumer.c` mette in
+  telemetria `cls = ml_class_next()` **e usa la previsione per decidere** (se `g_pred_cls == ML_DEFICIT`
+  innesca la negoziazione anticipata, non più il dato misurato). Parità Python↔C **0/262800**, feature di bordo
+  **0 mismatch su 3360 slot**; albero 0.843 vs baseline 0.825. **(3.5)** `cli/Cli.java` (picocli):
   `set-policy`/`set-price`/`status` su stdin nel processo cloud, effetto live. Guida runtime:
   `docs/guida_test_2.3_3.5_3.6.md`.
 
@@ -402,12 +409,15 @@ Il `POST /registry` non porta più un `node` significativo in *richiesta* (la cl
 IID); l'id torna nella **risposta**. La registrazione MQTT su `community/registry` resta come
 **secondo canale** (requisito "entrambi i protocolli"), ora con l'id assegnato.
 
-### Dati: la finestra è il vero collo di bottiglia (decisione aperta)
-Scegliendo le serie è emerso che i 4 Customer attuali (1,3,299,300) sono **tutti richiedenti
+### Dati: la finestra e i donatori (risolto col 5° nodo)
+Scegliendo le serie era emerso che i primi 4 Customer (1,3,299,300) sono **tutti richiedenti
 netti**, e la finestra embeddata (2010-07-01→14) è **inverno australiano** → PV bassissimo →
-quasi tutti in deficit *per struttura*. Per una demo di scambio viva serve **spostare la finestra
-all'estate** (o includere "case vuote" come donatori). `node_data.h` **non è ancora rigenerato**:
-si decide prima la finestra.
+quasi tutti in deficit *per struttura*. **Risolto** aggiungendo **Customer 6 come 5° nodo**
+(`N_NODES=5`): è il donatore netto invernale **più realistico** (consuma ~27 / genera ~50 kWh in
+14 gg, non una casa vuota) → ora c'è surplus reale e gli scambi si attivano (123→174 slot,
+44→71 kWh sulla finestra). `node_data.h` è stato **rigenerato** (i 4 nodi originari restano
+byte-identici). Resta **opzionale** spostare la finestra all'estate per avere più donatori.
+Analisi e confronto candidati: `docs/scelta_nodi_dataset.md`.
 
 ---
 
@@ -444,13 +454,15 @@ greedy multi-donatore) con la **policy** corrente (FAIRNESS/SOC); `Dispatcher` i
 attuatori (`community/<id>/status` + `PUT /source` → LED), `Db` persiste (`actuators`) e `ControlLoop`
 chiude il giro in un ciclo schedulato in `App`. La **CLI** (`cli/Cli.java`, 3.5) governa policy/prezzo/
 stato a runtime; l'**ML a bordo** (`model.h`, 3.6) rende la `cls` in telemetria l'output del modello
-(decisione sul nodo), con parità Python↔C verificata (0/70080).
+(decisione sul nodo) e **la usa per agire**: la previsione di deficit innesca la negoziazione anticipata
+in regime autonomo (parità Python↔C verificata, 0/262800).
 Il **nodo reagisce** a `community/<id>/status` (P2P *guidato dalla cloud*: fa il parse di `get_from_addr` e
 contatta il donatore con `GET /surplus`+`POST /allocate`), con un **watchdog** che riattiva la negoziazione
-autonoma 2.3 se la cloud tace (parsing del payload validato su host).
-**Ancora da fare (per chiudere M3):** il **bottone** (override/islanding); la **build Java** (`mvn package`,
-JDK17) e il **test runtime** end-to-end (previsione → telemetria → matching → attuazione → DB → Grafana,
-con i LED).
+autonoma 2.3 se la cloud tace (parsing del payload validato su host). Il **bottone** (override/islanding,
+Lab 2 `button_hal`) è implementato e verificato offline.
+**Ancora da fare (per chiudere M3):** la **build Java** (`mvn package`, JDK17) e il **test runtime**
+end-to-end (previsione → decisione/negoziazione anticipata → telemetria → matching → attuazione → DB →
+Grafana, con i LED e il bottone).
 
 ### Fase 4 — Stress test + meccanismi adattivi + Grafana → **M4**
 Due scenari **obbligatori**: **congestione** (alzare il rate/burst sincronizzato al `community/price`) e
@@ -484,9 +496,11 @@ tre, dichiarati in `AUTOSTART_PROCESSES`:
   + `DISCONNECTED`) su un `etimer` da 0,5 s. Appena registrato si **sottoscrive** a `community/<id>/status`
   (il canale di comando della cloud). In stato `CONNECTED`, a ogni slot (ogni 2 s di sim): pubblica la
   telemetria (con la **classe ML**, §9.2bis), avanza lo slot, notifica gli observer di `/surplus`, e
-  incrementa il **watchdog**: se non arriva un comando dalla cloud da `WATCHDOG_SLOTS` slot ed è in deficit
-  (`last_net_wh > EPS_WH`), sveglia il negoziatore in modalità **autonoma** (fallback P2P, §10.2/§10.6). La
-  reazione *guidata dalla cloud* avviene invece nell'handler MQTT (`mqtt_event`, §9.5).
+  incrementa il **watchdog**: se non arriva un comando dalla cloud da `WATCHDOG_SLOTS` slot e **il modello
+  prevede deficit** per il prossimo slot (`g_pred_cls == ML_DEFICIT`), sveglia il negoziatore in modalità
+  **autonoma** (negoziazione **anticipata** guidata dall'ML, §9.2bis/§10.2/§10.6). L'innesco è la
+  **previsione**, non più il dato misurato: senza l'ML il nodo non negozierebbe da sé. La reazione *guidata
+  dalla cloud* avviene invece nell'handler MQTT (`mqtt_event`, §9.5).
 - **`negotiate_process`** — il **client CoAP di negoziazione**, ora in **due modalità** (selezionate dal
   flag `g_have_target`). Dorme su `PROCESS_WAIT_EVENT_UNTIL(POLL)`; quando il main o `mqtt_event` lo
   svegliano (`process_poll`):
@@ -510,20 +524,29 @@ tre, dichiarati in `AUTOSTART_PROCESSES`:
   non terminati da `\0` (usa `len`), ferma ai 3 decimali, normalizza a millesimi. Usato dal client CoAP
   per leggere il `/surplus` di un vicino.
 
-### 9.2bis La classe ML a bordo (Fase 3.6) — `net_at` + `ml_class_next`
-La vecchia `classify()` a soglia è stata **rimossa**: la classe in telemetria ora è la **previsione del
+### 9.2bis La classe ML a bordo (Fase 3.6) — `net_at` + `ml_predict_next` → decisione
+La vecchia `classify()` a soglia è stata **rimossa**: la classe ora è la **previsione del
 modello** (`model.h`, generato da `ml/train.ipynb` / `ml/export_model.py` **con emlearn**, lo strumento del
-LAB 02 di Vallati).
+LAB 02 di Vallati), e quella previsione **non solo viaggia in telemetria ma decide un'azione** (la
+negoziazione anticipata, §9.1/§10.6).
 - **`net_at(s)`** — ritorna il `net` (kWh) di uno slot `s` della serie embeddata (`cons_data[idx][s] −
   gen_data[idx][s]`), con **wrap ciclico** (`((s % N_SLOTS)+N_SLOTS) % N_SLOTS`) così gli indici negativi
   dei lag restano validi. È il mattone con cui si calcolano le feature.
-- **`ml_class_next()`** — riempie l'array `float feat[4] = {lag1, lag48, roll6, hour}` per lo slot da
+- **`ml_predict_next()`** — riempie l'array `float feat[4] = {lag1, lag48, roll6, hour}` per lo slot da
   prevedere `p = slot+1` (`lag1 = net_at(p−1)`, `lag48 = net_at(p−48)`, `roll6 = media(net_at(p−1..p−6))`,
-  `hour = (p % 48) / 2`) e ritorna `class_name(energy_model_predict(feat, 4))`. `energy_model_predict` è la
-  funzione generata da **emlearn** in `model.h` (come il LAB 02): valuta l'albero con soli confronti, header
-  autocontenuto. È **decisione presa sul nodo** (requisito "ML a bordo"). Parità Python↔C e indicizzazione
-  delle feature verificate: **0 mismatch** su 70.080
-  campioni di test + 2.688 slot embeddati (vedi `docs/guida_test_2.3_3.5_3.6.md`).
+  `hour = (p % 48) / 2`), valuta `energy_model_predict(feat, 4)` (funzione generata da **emlearn** in
+  `model.h`: solo confronti, header autocontenuto) e **memorizza** l'indice di classe in **`g_pred_cls`**.
+  `ml_class_next()` ne ritorna la stringa (`class_name`) per la telemetria. Memorizzare in `g_pred_cls`
+  fa sì che il valore **pubblicato** (`cls`) e quello che **muove la decisione** siano lo *stesso*.
+- **`forecast_deficit_wh()`** — quando la decisione ML innesca la negoziazione, stima **quanta** energia
+  chiedere dalla feature **`lag48`** (net alla stessa mezz'ora di ieri, un proxy della previsione — **non**
+  il dato misurato), con floor a `EPS_WH`. Così anche la *quantità* deriva dalla previsione.
+- **La decisione** (in `prosumer_process`, §9.1): se `g_pred_cls == ML_DEFICIT` e il nodo è in regime
+  autonomo (cloud silente, non in override), sveglia `negotiate_process` **in anticipo**. È la
+  **decisione presa sul nodo che governa una funzione del caso d'uso** (requisito di bando). Parità
+  Python↔C e indicizzazione delle feature verificate: **0 mismatch** su 262.800 campioni + 3.360 slot
+  embeddati (5 nodi×672); simulazione su `node_data.h`: i 4 consumatori prevedono deficit nel 63–92% degli
+  slot, il donatore Customer 6 nello 0% → comportamento coerente (vedi `docs/guida_test_2.3_3.5_3.6.md`).
 
 ### 9.3 API per le risorse CoAP (lo stato del nodo)
 Sono le funzioni che le risorse in `resources/` chiamano via `prosumer-app.h` (lo stato vive qui, le
@@ -543,8 +566,10 @@ risorse sono solo il "canale"):
   route** (cioè la rete RPL/6LoWPAN è salita). Gate prima di ogni operazione MQTT.
 - **`publish_telemetry()`** — costruisce il JSON §4.1 (`node,ts,gen,cons,net,soc,cls,seq`) con `fmt_kwh` e
   lo pubblica su `community/<id>/telemetry` (QoS 0); il campo **`cls` è l'output del modello**
-  (`ml_class_next()`, §9.2bis), non più la soglia. Memorizza `last_net_wh` (per l'innesco negoziazione) e
-  incrementa `seq` **solo se** il messaggio è stato accodato (così il PDR resta coerente).
+  (`ml_class_next()`, §9.2bis), non più la soglia, e nel calcolarlo **aggiorna `g_pred_cls`** (l'innesco
+  della decisione di negoziazione anticipata). Memorizza `last_net_wh` (ora usato per `/surplus` e la
+  telemetria, non più come innesco) e incrementa `seq` **solo se** il messaggio è stato accodato (così il
+  PDR resta coerente).
 - **`build_registry_json(buf,len)`** — produce il payload di **registrazione** §4.1
   (`node,type,cap_kwp,res[],proto[]`). È **condiviso**: lo usano sia la registrazione MQTT sia quella CoAP,
   unica fonte di verità del JSON.
@@ -671,18 +696,24 @@ Il bando vuole che **un comando utente cambi la logica applicativa live**. Imple
   id (li assegna la cloud per IID, Fase 3.9); `id=?` ⇒ vicino non registrato via CoAP (di solito il BR).
 - *(non implementato, opzionale)* **`island <node> on|off`** — forzare un nodo a staccarsi (scenario "guasto").
 
-### 10.5 Il bottone (override locale sul nodo) — ❌ da fare
-Il **bottone** è sul *nodo* (Contiki `button-hal`) ed è un **override locale**: serve a far *disobbedire* il
-nodo alla cloud, dimostrandone l'autonomia. Semantica scelta (una, semplice, **visibile**):
+### 10.5 Il bottone (override locale sul nodo) — ✅ (codice + verifica offline; runtime da spuntare)
+Il **bottone** è sul *nodo* (Contiki **`button-hal`**, esempio del **Lab 2 Righetti**, slide 38) ed è un
+**override locale**: fa *disobbedire* il nodo alla cloud, dimostrandone l'autonomia. Semantica scelta (una,
+semplice, **visibile**):
 
-> **Bottone = toggle "islanding".** Pressione → il nodo si isola: ignora le offerte della comunità, si
-> auto-alimenta (batteria→rete) e **forza il LED** localmente sovrascrivendo i `PUT /source` della cloud.
-> Pressione di nuovo → rientra in comunità (torna a obbedire). Un flag `override` in telemetria fa sì che la
-> cloud lo **escluda dal matching** (passo ②).
+> **Bottone = toggle "islanding".** Ogni **rilascio** del tasto utente commuta il flag `g_override`:
+> ON → il nodo si isola, forza `active_source="battery"` e **LED giallo**, **sospende la negoziazione P2P**;
+> OFF → torna a `grid` + **LED rosso** e riobbedisce. Sotto override il nodo **rifiuta i `PUT /source` della
+> cloud con `5.03 Service Unavailable`** (`res-source.c` consulta `prosumer_override_active()`): l'override
+> locale **sovrascrive** il comando centrale.
 
-Perché questa: è **visiva** (il LED cambia subito → perfetta per la demo), è un **override reale** (il nodo
-disobbedisce → autonomia edge), e si **collega** allo scenario "guasto" della Fase 4 (un nodo isolato = una
-forma di intermittenza).
+Implementazione: process dedicato `button_process` (eventi `button_hal_press/release/periodic_event`,
+`unique_id == BUTTON_HAL_ID_USER_BUTTON`), `toggle_override()`. **Nota di design**: la `§4.1` (telemetria)
+è **congelata** → l'override **non** è propagato come campo in telemetria; invece di farsi "escludere dal
+matching" via flag, il nodo **applica l'isolamento localmente** (rifiuto `5.03` + negoziazione sospesa), che
+è più robusto e non tocca il contratto. Perché questa scelta: è **visiva** (il LED cambia subito → perfetta
+per la demo), è un **override reale** (il nodo disobbedisce → autonomia edge), e si **collega** allo scenario
+"guasto" della Fase 4 (un nodo isolato = una forma di intermittenza). Guida: `docs/guida_test_bottone.md`.
 
 ### 10.6 Il tradeoff e come l'abbiamo risolto (watchdog → fallback P2P)
 Centralizzando la decisione nella cloud si **perderebbe resilienza**: se la cloud è giù (o la rete verso il
@@ -844,8 +875,8 @@ Script CLI riproducibile (`python3 ml/export_model.py --csv … --out-h ml/model
   e il `target`; concatena e fa `dropna` (le prime 48 righe per nodo). Il groupby evita che i lag
   "sconfinino" da un nodo all'altro.
 - **`temporal_split(feat, split)`** — taglia in train/test sulla data (`< split` / `>= split`).
-- **`train_tree(tr, max_depth=4, seed=42)`** — `DecisionTreeClassifier(max_depth=4, class_weight='balanced')`.
-  `balanced` perché le classi sono sbilanciate (il deficit domina); `max_depth=4` = albero **interpretabile
+- **`train_tree(tr, max_depth=6, seed=42)`** — `DecisionTreeClassifier(max_depth=6, class_weight='balanced')`.
+  `balanced` perché le classi sono sbilanciate (il deficit domina); `max_depth=6` = albero **interpretabile
   e portabile**.
 - **`baseline_lag48(df)`** — baseline naïve: la classe di `lag48` (persistenza giornaliera) → la soglia che
   l'albero deve battere.
@@ -889,11 +920,11 @@ Header **autocontenuto** (`#include <stdint.h>`), tre simboli:
 > `Makefile` aggiunge `CFLAGS += -Wno-unused-parameter` per non rompere la build se i warning sono errori.
 
 ### 10bis.5 Verifica di parità (perché ci fidiamo del porting)
-Si compila `model.h` in un piccolo harness C, gli si danno le feature del **test set** e si confrontano le
-predizioni con `clf.predict()` di scikit-learn: **0 disallineamenti su 70.080 campioni** di test + **0 su
-2.688 slot embeddati** (4 nodi × 672). Quindi l'albero "a bordo" decide **esattamente** come quello
-addestrato in Python — la conversione non introduce deriva. (Accuratezza test: **0.818**, baseline lag48
-0.797.)
+Si compila `model.h` in un piccolo harness C, gli si danno le feature e si confrontano le
+predizioni con `clf.predict()` di scikit-learn: **0 disallineamenti su 262.800 campioni** (tutte le righe
+feature dei 5 nodi) + **0 su 3.360 slot embeddati** (5 nodi × 672, calcolando le feature come fa
+`prosumer.c`). Quindi l'albero "a bordo" decide **esattamente** come quello addestrato in Python — la
+conversione non introduce deriva. (Accuratezza test: **0.843**, baseline lag48 0.825.)
 
 ---
 
@@ -919,7 +950,7 @@ addestrato in Python — la conversione non introduce deriva. (Accuratezza test:
 | MQTT **e** CoAP, scelta motivata | MQTT (Fase 1.4) ✅, CoAP (Fase 2) ✅; §3.5 |
 | CoAP **server e client** | server `/surplus,/soc,/allocate,/source` ✅ (2.1/2.2) + client (interrogazione vicini ✅ 2.3 **neighbor table RPL**, `POST /registry` ✅ 2.5) + `/surplus` Observable ✅ (2.7) |
 | Registrazione dinamica (MQTT **+** CoAP) | `community/registry` ✅ (2.4) + `POST /registry` ✅ (2.5) → cloud `MqttIngest`+`RegistryResource` → `devices` ✅ (2.6) |
-| ML a bordo che decide | ✅ `model.h` sul nodo (albero), `cls` = output del modello in telemetria (3.6); parità Python↔C 0/70080 |
+| ML a bordo che decide | ✅ `model.h` sul nodo (albero), `cls` = output del modello in telemetria (3.6); parità Python↔C 0/262800 |
 | Closed-loop control + input utente (CLI) | closed-loop ✅ (`ControlLogic` greedy+policy 3.1/3.2, `Dispatcher`+`CommandClient` 3.3, `actuators` 3.4, `ControlLoop` in `App` 3.7) + CLI ✅ `Cli` (3.5: set-policy/set-price/status); build Java + runtime da spuntare |
 | 2 scenari di stress + 2 adattivi | ❌ congestione + guasto; rate/CBOR + degradazione (Fase 4) |
 | Bottone **e** LED | LED ✅ (Fase 2.2, `/source`→`leds_set`); bottone/override ❌ (da fare) |

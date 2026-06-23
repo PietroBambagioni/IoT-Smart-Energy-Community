@@ -55,12 +55,12 @@ proprio per questo che il deploy su hardware funziona senza un binario-per-nodo.
 - `firmware/prosumer/node_data.h` e `model.h` sono **committati** (rigenerabili con
   `data/prepare.py` e `ml/export_model.py`).
 
-> **Caveat dati (noto).** I 4 Customer embeddati (1,3,299,300) nella finestra inverno
-> australiano sono **tutti richiedenti netti** → demo di scambio poco viva. Per vedere
-> negoziazioni reali serve rigenerare `node_data.h` su una finestra estiva o con
-> donatori (decisione aperta, `docs/design_id_dinamico.md`). Su hardware il test resta
-> valido (telemetria, registrazione, LED, CoAP); lo *scambio* P2P si apprezza solo con
-> almeno un nodo in surplus.
+> **Dati (aggiornato).** Ora i nodi embeddati sono **5** (`N_NODES=5`): i primi 4
+> (1,3,299,300) sono richiedenti netti, il **5° = Customer 6 è un donatore** netto nella
+> finestra invernale → c'è surplus reale e le negoziazioni P2P si attivano (analisi in
+> `docs/scelta_nodi_dataset.md`). La demo di scambio è quindi viva anche su hardware
+> (telemetria, registrazione, LED, CoAP, **scambio P2P**). Opzionale: una finestra estiva
+> per avere più donatori.
 
 ---
 

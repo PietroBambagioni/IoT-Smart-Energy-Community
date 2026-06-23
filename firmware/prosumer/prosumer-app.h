@@ -6,6 +6,8 @@
  * CoAP in resources/ (Fase 2). Le funzioni sono implementate in prosumer.c.
  */
 
+#include <stdbool.h>
+
 /* Scrive in buf il surplus corrente in kWh ("S.mmm"): gen-cons dello slot
  * attuale (>0 offre, <0 chiede). */
 void prosumer_surplus_str(char *buf, int len);
@@ -22,5 +24,9 @@ const char *prosumer_source(void);
 
 /* Logga/registra un'allocazione ricevuta via POST /allocate. */
 void prosumer_on_allocate(const char *from, const char *to, const char *amount);
+
+/* true se il bottone ha attivato l'override/islanding manuale: in tal caso il
+ * nodo gira sulla propria batteria e /source rifiuta i comandi della cloud. */
+bool prosumer_override_active(void);
 
 #endif /* PROSUMER_APP_H */

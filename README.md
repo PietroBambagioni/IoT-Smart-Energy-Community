@@ -33,10 +33,11 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
   - **3.4** persistenza: `Db.upsertActuator` (tabella `actuators`) + `Db.latestStates` (filtro nodi stale).
   - **3.7** loop end-to-end: `control/ControlLoop` schedulato in `App` (`control.loop_period_s`) — l'anello cloud è chiuso e cablato (`mvn package` → 9/9 test, jar).
   - **3.5** ✅ CLI picocli `cli/Cli.java` (`set-policy`/`set-price`/`status`) su stdin nel processo cloud, oggetti vivi → effetto live; aggiunto `MqttIngest.publishPrice` (`community/price`).
-  - **3.6** ✅ ML a bordo: `ml/train.ipynb` (Colab) + `ml/export_model.py` → `model.h`; `prosumer.c` calcola le feature da `node_data.h` e mette `cls` = **output del modello**. Parità Python↔C **0/70080**, feature di bordo **0 mismatch su 2688 slot**. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
+  - **3.6** ✅ ML a bordo: `ml/train.ipynb` (Colab, albero `max_depth=6`) + `ml/export_model.py` → `model.h`; `prosumer.c` calcola le feature da `node_data.h`, mette `cls` = **output del modello** in telemetria **e usa la previsione per DECIDERE** — se prevede deficit per il prossimo slot, negozia in **anticipo** (innesco autonomo `g_pred_cls == ML_DEFICIT`, non più il dato misurato → la predizione muove davvero il comportamento). Parità Python↔C **0/262800**, feature di bordo **0 mismatch su 3360 slot**. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
   - **3.8** ✅ reazione del nodo a `community/<id>/status` (flusso *cloud-directed*: `RegistryResource`+`NodeAddressRegistry` imparano l'IPv6 reale → `get_from_addr` nello status → `prosumer.c` fa `parse_status` e negozia verso il donatore) + **watchdog** di fallback autonomo. Parsing validato su host. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
   - **3.9** ✅ **id dinamico assegnato dalla cloud** (build firmware + Java OK; runtime Cooja da spuntare): per un **firmware identico su tutti i dongle** (esame: 5 prosumer nRF52840 + BR, scalabile a qualsiasi N), l'id non è più `(node_id-1)%N_NODES` (su hardware `node_id` viene dall'EUI-64 → collisione mod N → `client_id` MQTT duplicati → flapping) ma **assegnato dalla cloud** al `POST /registry` e ritornato nella risposta. Cloud: `coap/IdAllocator` (idempotente `IID→id`), `RegistryResource` assegna+ritorna l'id, `CommandClient`/`Dispatcher` usano l'**indirizzo reale** dal `NodeAddressRegistry` per `PUT /source`. Nodo (`prosumer.c`): boot riordinato (CoAP register → id in RAM → MQTT), retry/backoff, ri-registrazione su silenzio cloud. Dettaglio: [`docs/design_id_dinamico.md`](docs/design_id_dinamico.md).
-  - **Mancano**: **bottone** (override/islanding), la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`).
+  - **Bottone** (override/islanding) ✅ e **decisione ML-driven** (negoziazione anticipata) ✅ — codice + verifica offline; runtime Cooja/dongle da spuntare.
+  - **Mancano**: la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`, bottone, negoziazione anticipata ML-driven).
 - ✅ **ML (§5)** — notebook Colab `ml/train.ipynb` + `ml/export_model.py` → `model.h` (vedi Fase 3.6). ❌ **Fasi 4–5**: 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
 
 ## Codice dei prof (`file_prof/`)
@@ -83,13 +84,13 @@ Note:
 - Il melt su tutti i ~300 Customer (~39M righe) andava in **OOM**: ora il filtro pre-melt lo evita (picco RAM ~0.9 GB), con output identico.
 
 ### 1b. Modello ML a bordo ✅
-La `cls` in telemetria è decisa **a bordo** da `firmware/prosumer/model.h` (albero esportato con **emlearn**, lo strumento del LAB 02). Rigeneralo da CLI oppure dal notebook Colab:
+La `cls` è decisa **a bordo** da `firmware/prosumer/model.h` (albero esportato con **emlearn**, lo strumento del LAB 02): il nodo prevede la classe del prossimo net-load, la pubblica in telemetria **e la usa per decidere** — previsione di deficit ⇒ negoziazione anticipata (la predizione governa un comportamento, non è solo un campo del payload). Rigeneralo da CLI oppure dal notebook Colab:
 ```bash
-pip install pandas scikit-learn
+pip install pandas scikit-learn emlearn
 python ml/export_model.py --csv data/processed/nodes.csv --out-h ml/model.h --also firmware/prosumer/model.h
 # oppure: apri ml/train.ipynb in Colab, esegui tutto, scarica model.h in firmware/prosumer/
 ```
-`model.h` è **committato** (il firmware builda senza rigenerarlo). Parità Python↔C verificata (**0/70080** campioni), feature di bordo 0 mismatch su 2688 slot.
+`model.h` è **committato** (il firmware builda senza rigenerarlo). Parità Python↔C verificata (**0/262800** campioni), feature di bordo 0 mismatch su 3360 slot.
 
 ### 2. Database
 ```bash
