@@ -75,15 +75,26 @@ make TARGET=nrf BOARD=nrf52840/dongle clean
 make TARGET=nrf BOARD=nrf52840/dongle prosumer
 # → build/nrf/nrf52840/dongle/prosumer.hex (+ .elf)
 
-# Border router stock
+# Border router stock (vedi nota RWX qui sotto: serve LDFLAGS_WERROR= )
 cd <contiki>/examples/rpl-border-router
-make TARGET=nrf BOARD=nrf52840/dongle border-router
+make TARGET=nrf BOARD=nrf52840/dongle border-router LDFLAGS_WERROR=
 ```
 
 > Il `Makefile` del prosumer non cabla `TARGET` (solo `CONTIKI`), quindi gli stessi
 > sorgenti che compilano per `cooja` compilano per `nrf`. I moduli `mqtt`+`coap` e le
 > risorse `resources/` entrano largamente nella flash da 1 MB / RAM 256 KB del
 > nRF52840 (nessun vincolo come su Sky).
+
+> ⚠️ **Due gotcha di toolchain ARM (binutils/GCC recenti, ≥ 14/15)**, già gestiti:
+> 1. **`-Werror=format-truncation` in `fmt_kwh`** — risolto nel codice (buffer dei
+>    valori "S.mmm" portati a 16 byte in `prosumer.c`). Nessuna azione richiesta.
+> 2. **`LOAD segment with RWX permissions` (linker)** — Contiki-NG lo rende fatale
+>    (`-Wl,--fatal-warnings`) e la sua guardia aggiunge `--no-warn-rwx-segments` solo
+>    per GCC 12/13. Per il **prosumer** il fix è già nel `firmware/prosumer/Makefile`
+>    (flag aggiunto per il solo `TARGET=nrf`). Per il **border router** (esempio stock
+>    di Contiki-NG, fuori dal nostro repo) passa `LDFLAGS_WERROR=` sulla riga di
+>    `make` (disattiva `--fatal-warnings` per quel link), come sopra. Entrambi i
+>    firmware sono stati verificati a build su questa toolchain (ARM GNU 15.2).
 
 ---
 
@@ -319,7 +330,7 @@ Datasource MySQL su `host.docker.internal:3306`, **Session timezone = UTC** (gui
 
 | # | Terminale | Comando chiave (hardware) |
 |---|-----------|---------------------------|
-| — | build | `make TARGET=nrf BOARD=nrf52840/dongle prosumer` (+ border-router) ; `mvn -q package` |
+| — | build | `make TARGET=nrf BOARD=nrf52840/dongle prosumer` ; BR: `... border-router LDFLAGS_WERROR=` ; `mvn -q package` |
 | — | flash | `make ... prosumer.dfu-upload PORT=/dev/cu.usbmodemYYYY` (×5) + BR (×1) |
 | T1 | MySQL | `mysql ... < db/schema.sql` (una volta) |
 | T2 | broker | `mosquitto -v -c /tmp/mosq-iot.conf` |
@@ -338,6 +349,8 @@ BR e avvia T3 → attendi RPL (30–60 s) → T4 (gate con indirizzi reali) → 
 
 | Sintomo | Causa | Fix |
 |---------|-------|-----|
+| Build firmware: `error: ... output may be truncated` (`format-truncation`) | toolchain ARM recente, `-Werror` | già risolto (buffer "S.mmm" a 16 byte in `prosumer.c`); ripull se vedi ancora l'errore |
+| Link: `LOAD segment with RWX permissions` → `ld returned 1` | binutils ≥ 2.39 + `--fatal-warnings`; guardia Contiki solo GCC 12/13 | prosumer: già nel Makefile; **border router**: `make ... border-router LDFLAGS_WERROR=` |
 | `nrfutil: error ... pkg/dfu unknown` | il nuovo `nrfutil` (Rust) non ha i comandi DFU | `nrfutil install nrf5sdk-tools` (plugin legacy) |
 | `dfu usb-serial` non trova il dongle | non è in bootloader | premi **RESET**; LED rosso pulsa = DFU; ricontrolla `PORT` |
 | Dopo il flash la porta `usbmodem` "sparisce" | il dongle si ri-enumera (app ≠ bootloader) | ri-elenca `ls /dev/cu.usbmodem*` (porta nuova) |

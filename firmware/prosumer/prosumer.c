@@ -292,7 +292,7 @@ have_connectivity(void)
 static void
 publish_telemetry(void)
 {
-  char s_gen[12], s_cons[12], s_net[12], s_soc[12];
+  char s_gen[16], s_cons[16], s_net[16], s_soc[16];
 
   float gen = gen_data[idx][slot];
   float cons = cons_data[idx][slot];
@@ -710,7 +710,7 @@ PROCESS_THREAD(negotiate_process, ev, data)
   static char ep_str[CONFIG_IP_ADDR_STR_LEN];
   static char target_uri[CONFIG_IP_ADDR_STR_LEN + 16];
   static char body[48];
-  static char s_amount[12];
+  static char s_amount[16];
   static uip_ds6_nbr_t *nbr;
   static const uip_ipaddr_t *na;
   static const uip_ipaddr_t *defrt;
