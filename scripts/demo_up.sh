@@ -3,8 +3,8 @@
 # demo_up.sh — porta su l'intero stack hardware in un colpo solo (metodo lab Righetti):
 #   1) Mosquitto (listener IPv6 esplicito)
 #   2) flash del border router (dongle in DFU)
-#   3) tunnel tunslip6 -> crea fd00::1 sull'host
-#   4) Cloud App Java (dopo il tunnel: il suo server CoAP fa bind su [fd00::1]:5683)
+#   3) tunnel tunslip6 -> crea fd11::1 sull'host
+#   4) Cloud App Java (dopo il tunnel: il suo server CoAP fa bind su [fd11::1]:5683)
 #   5) flash dei prosumer (dongle in DFU) -> al boot agganciano RPL e si registrano
 #
 # Il RESET in bootloader e' FISICO: lo script si ferma e ti chiede di premere SW2 sui
@@ -25,11 +25,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONTIKI="${CONTIKI:-$HOME/contiki-ng}"
 CLOUD_JAR="$REPO_ROOT/cloud/target/cloud-0.1.0.jar"
 TUNSLIP="$CONTIKI/tools/serial-io/tunslip6"
-# Prefisso del tunnel. Override se la LAN usa gia' fd00::/64 (collisione: nodi
-# irraggiungibili da host): PREFIX=fd11::1/64 scripts/demo_up.sh — ma allora aggiorna
-# anche i define nel firmware (MQTT_BROKER_IP_ADDR, COAP_CLOUD_EP) e config.yaml.
-PREFIX="${PREFIX:-fd00::1/64}"
-PREFIX_ADDR="${PREFIX%%/*}"   # fd00::1 (senza /64), per il check di raggiungibilita'
+# Prefisso del tunnel. Default fd11::/64 perche' molte LAN usano gia' fd00::/64
+# (border router Thread/Matter) -> collisione, nodi irraggiungibili da host.
+# demo_up.sh RIFLASHA i prosumer con CLOUD_HOST="$PREFIX_ADDR": firmware, tunnel e
+# bind CoAP della cloud restano coerenti con questa sola variabile. Override a
+# fd00::1/64 solo se sei certo che la LAN non usi fd00::/64.
+PREFIX="${PREFIX:-fd11::1/64}"
+PREFIX_ADDR="${PREFIX%%/*}"   # fd11::1 (senza /64), per il check di raggiungibilita'
 
 RUN_DIR="/tmp/community-demo"
 PID_MOSQ="$RUN_DIR/mosquitto.pid"

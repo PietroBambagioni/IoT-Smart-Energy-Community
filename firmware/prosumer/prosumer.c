@@ -29,6 +29,7 @@
 #include "net/ipv6/uip-ds6-nbr.h"
 #include "sys/etimer.h"
 #include "sys/node-id.h"
+#include "lib/random.h"
 #include "mqtt.h"
 #include "coap-engine.h"
 #include "coap-blocking-api.h"
@@ -70,8 +71,18 @@
  * observer di /surplus (Fase 2.7): evita notifiche per micro-variazioni. */
 #define SURPLUS_OBS_DELTA_WH    50
 
-/* SoC batteria: placeholder finché la batteria non è modellata (Fase 3). */
-#define SOC_PLACEHOLDER         0.50f
+/* Modello batteria (Fase 3): il nodo si auto-bilancia con la propria batteria
+ * PRIMA di rivolgersi a comunità/rete (gerarchia PV→batteria→comunità→rete).
+ * Capacità massima 8 kWh; lo stato di carica g_soc è la frazione [0..1]. Con il
+ * mix di nodi ricco di PV (data/prepare.py) il surplus diurno è abbondante: una
+ * batteria grande lo sposta sulle ore notturne → community+battery in maggioranza
+ * sul grid (vedi docs/scelta_nodi_dataset.md). Tunabile. */
+#define BATT_CAP_WH             8000
+
+/* Soglia di condivisione: il nodo offre il surplus PV alla comunità solo quando
+ * la batteria ha raggiunto questa riserva (sotto, tiene il surplus per sé). */
+#define BATT_SHARE_SOC          0.50f
+
 
 /* Capacità PV dichiarata alla registrazione (§4.1). Placeholder: la potenza di
  * picco per-nodo non è nei dati embeddati, si userà un valore reale in Fase 3. */
@@ -104,6 +115,20 @@
 #define REGISTER_BACKOFF        (CLOCK_SECOND * 3)
 #define RE_REGISTER_SLOTS       30
 
+/* Connessione MQTT — mitigazione della congestione al join (più dongle che si
+ * connettono insieme saturano il canale 802.15.4 + il BR: l'handshake TCP nasce
+ * durante la tempesta e la sessione resta semi-rotta, mqtt_ready()==false anche
+ * se lo stato è CONNECTED). Backoff esponenziale con jitter sul connect: i tentativi
+ * si de-correlano nel tempo (come CSMA/RPL), niente handshake simultanei. La cadenza
+ * cresce base*2^tentativi cappata a CAP; il JITTER casuale separa i retry sincroni. */
+#define MQTT_BACKOFF_BASE       (CLOCK_SECOND * 2)
+#define MQTT_BACKOFF_CAP        (CLOCK_SECOND * 30)
+#define MQTT_BACKOFF_JITTER     (CLOCK_SECOND * 2)
+/* Watchdog MQTT: slot consecutivi con mqtt_ready()==false in STATE_CONNECTED dopo
+ * cui forziamo mqtt_disconnect → reconnect (col backoff) per sbloccare il buffer TCP
+ * incastrato. Recupera un nodo già bloccato (lo staggering invece lo previene). */
+#define MQTT_WATCHDOG_SLOTS     6
+
 /* Heartbeat su seriale: una riga di stato leggibile (make login) ogni N tick
  * della macchina a stati. Stampa SEMPRE, in qualunque stato — anche bloccato in
  * INIT/CONNECTING o con MQTT non pronto — così da seriale si vede se il nodo è
@@ -135,6 +160,11 @@ static struct etimer periodic_timer;   /* tick macchina a stati */
 static struct etimer pub_timer;        /* cadenza telemetria (SLOT_INTERVAL) */
 static unsigned hb_ticks;              /* tick dall'ultimo heartbeat su seriale */
 
+static struct etimer mqtt_backoff;     /* ritardo prima del connect (anti-congestione join) */
+static bool mqtt_backoff_armed;        /* timer di backoff già armato in STATE_NET_OK */
+static uint8_t mqtt_attempts;          /* tentativi di connect falliti → esponente del backoff */
+static unsigned not_ready_slots;       /* slot consecutivi mqtt non pronto → watchdog */
+
 static unsigned idx;        /* indice nei dati: 0..N_NODES-1 */
 static unsigned node_num;   /* id logico assegnato dalla cloud: 1..N (0 = non assegnato) */
 static unsigned slot;       /* slot temporale corrente nei dati */
@@ -147,6 +177,13 @@ static bool surplus_obs_init; /* prima notifica Observe ancora da inviare (2.7) 
 
 /* Fase 2 (CoAP server): sorgente attiva + risorse definite in resources/. */
 static const char *active_source = "grid";
+
+/* Stato del modello batteria (vedi BATT_CAP_WH). g_net_after_wh e g_discharge_wh
+ * sono ricalcolati una volta per slot da battery_dispatch(). */
+static float g_soc = 0.50f;       /* stato di carica [0..1], init 50% (1000 Wh) */
+static int   g_net_after_wh;      /* net residuo dopo batteria (Wh): >0 deficit, <0 surplus */
+static int   g_discharge_wh;      /* Wh erogati dalla batteria nello slot (per il LED) */
+static bool  g_blackout;          /* islanding + batteria scarica → LED spento */
 extern coap_resource_t res_surplus, res_soc, res_allocate, res_source, res_neighbors;
 
 /* Fase 2.3 (CoAP client): stato della negoziazione tra il main e il process
@@ -290,18 +327,31 @@ parse_kwh_wh(const char *s, int len)
 void
 prosumer_surplus_str(char *buf, int len)
 {
-  /* surplus = gen - cons dello slot corrente (>0 offre, <0 chiede). */
-  fmt_kwh(buf, (size_t)len, gen_data[idx][slot] - cons_data[idx][slot]);
+  /* Surplus RESIDUO dopo la batteria (>0 offre, <0 chiede): il nodo offre ai
+   * peer solo ciò che resta dopo aver caricato la propria batteria. In islanding
+   * il nodo è isolato dalla comunità: non offre né chiede → presenta 0. */
+  int surplus_wh = g_override ? 0 : -g_net_after_wh;
+  fmt_kwh(buf, (size_t)len, surplus_wh / 1000.0f);
 }
 void
 prosumer_soc_str(char *buf, int len)
 {
-  fmt_kwh(buf, (size_t)len, SOC_PLACEHOLDER);
+  fmt_kwh(buf, (size_t)len, g_soc);
 }
 const char *
 prosumer_source(void)
 {
   return active_source;
+}
+/* Giallo (sorgente = batteria). Verificato sul campo sui dongle nRF52840:
+ * l'accensione che dà il giallo è leds_single_on(LEDS_YELLOW). A differenza di
+ * leds_set, leds_single_on NON spegne gli altri LED → pulisco prima con
+ * leds_off(LEDS_ALL). Portabile su cooja (LEDS_YELLOW è l'indice del LED giallo). */
+static void
+led_yellow(void)
+{
+  leds_off(LEDS_ALL);
+  leds_single_on(LEDS_YELLOW);
 }
 int
 prosumer_set_source(const char *src)
@@ -314,7 +364,7 @@ prosumer_set_source(const char *src)
     leds_set(LEDS_GREEN);
   } else if(strcmp(src, "battery") == 0) {
     active_source = "battery";
-    leds_set(LEDS_YELLOW);
+    led_yellow();
   } else {
     return 0;   /* sorgente non valida */
   }
@@ -334,23 +384,60 @@ prosumer_override_active(void)
 {
   return g_override;
 }
-/* Commuta l'override islanding (chiamata dal button_process). ON: forza battery
- * + LED giallo (il nodo gira sulla propria batteria, isolato da rete e
- * comunità). OFF: torna alla sorgente di default (grid) e riaccetta i comandi
- * della cloud. Imposta active_source/LED direttamente (stesso file): tiene il
- * log del bottone distinto da quello del comando CoAP /source. */
+/* LED secondo la sorgente effettiva, ricalcolato a ogni slot (e a ogni toggle del
+ * bottone). Regole:
+ *  - islanding (g_override): GIALLO se la batteria regge il carico, SPENTO se è
+ *    scarica e il deficit resta scoperto (blackout/load-shedding). Mai verde/rosso:
+ *    il nodo è isolato da comunità e rete. Se il PV ricarica la batteria, torna
+ *    giallo da solo (opzione A).
+ *  - normale: GIALLO se la batteria copre tutto da sola (cloud silente); altrimenti
+ *    il LED lo decide il PUT /source della cloud (verde=comunità / rosso=rete) e qui
+ *    non si tocca. */
+static void
+update_source_led(void)
+{
+  if(g_override) {
+    if(g_net_after_wh > 0) {            /* batteria scarica: carico non coperto */
+      if(!g_blackout) {
+        printf("ISLANDING: batteria esaurita, carico non coperto (LED off)\n");
+        g_blackout = true;
+      }
+      active_source = "battery";
+      leds_off(LEDS_ALL);
+    } else {                            /* batteria regge il carico */
+      if(g_blackout) {
+        printf("ISLANDING: batteria di nuovo carica (LED giallo)\n");
+        g_blackout = false;
+      }
+      active_source = "battery";
+      led_yellow();
+    }
+  } else if(g_net_after_wh == 0 && g_discharge_wh > 0) {
+    active_source = "battery";          /* la batteria ha coperto tutto il deficit */
+    led_yellow();
+  }
+  /* else (normale, residuo ≠ 0): LED lasciato al PUT /source del cloud. */
+}
+/*---------------------------------------------------------------------------*/
+/* Commuta l'islanding (chiamata dal button_process alla pressione del tasto
+ * utente). È un toggle a scatto: una pressione entra, la successiva esce — non va
+ * tenuto premuto. ON: il nodo si scollega da comunità e rete e gira sulla propria
+ * batteria (le guardie !g_override sospendono la P2P e res-source rifiuta il
+ * /source della cloud con 5.03); il LED lo decide update_source_led (giallo o
+ * spento). OFF: riconnesso, grid come backstop finché la cloud non lo serve dalla
+ * comunità. */
 static void
 toggle_override(void)
 {
   g_override = !g_override;
+  g_blackout = false;
   if(g_override) {
-    active_source = "battery";
-    leds_set(LEDS_YELLOW);
-    printf("BUTTON: override ON -> islanding (battery); comandi cloud ignorati\n");
+    printf("ISLANDING ON: scollegato da comunità e rete, autonomo su PV+batteria\n");
+    update_source_led();   /* giallo se la batteria regge, spento se scarica */
   } else {
     active_source = "grid";
-    leds_set(LEDS_RED);
-    printf("BUTTON: override OFF -> torno al controllo cloud (grid)\n");
+    leds_set(LEDS_RED);    /* riconnesso: grid backstop, poi la cloud può servire dalla comunità */
+    printf("ISLANDING OFF: riconnesso (grid backstop; la cloud può servire dalla comunità)\n");
   }
 }
 /*---------------------------------------------------------------------------*/
@@ -380,6 +467,56 @@ have_connectivity(void)
   return true;
 }
 /*---------------------------------------------------------------------------*/
+/* Giorno/notte per orologio: l'ora del giorno deriva dallo slot (48 slot/giorno,
+ * 2 slot/ora, come la feature ML 'hour'). Giorno = 06:00–20:00. */
+static bool
+is_daytime(void)
+{
+  unsigned hour = (slot % 48) / 2;
+  return hour >= 6 && hour < 20;
+}
+/*---------------------------------------------------------------------------*/
+/* Dispacciamento batteria — una volta per slot, PRIMA della telemetria e prima
+ * che /surplus venga letta. Gerarchia PV→batteria→residuo: in surplus carica la
+ * batteria (offre alla comunità solo il residuo), in deficit la scarica (chiede
+ * solo il residuo che non copre). Aggiorna g_soc, g_net_after_wh, g_discharge_wh
+ * e il LED. Le feature ML restano sulla serie grezza (net_at): la batteria è un
+ * livello di controllo a valle, non tocca la previsione. */
+static void
+battery_dispatch(void)
+{
+  float gen = gen_data[idx][slot];
+  float cons = cons_data[idx][slot];
+  float raw = cons - gen;
+  int raw_wh = (int)(raw * 1000.0f + (raw >= 0.0f ? 0.5f : -0.5f));
+
+  if(raw_wh < 0) {                       /* surplus PV */
+    /* Riserva: carica la batteria fino a BATT_SHARE_SOC (50%); il surplus OLTRE
+     * la riserva è offerto alla comunità (g_net_after_wh < 0). Così il nodo
+     * condivide solo con batteria ≥ 50% → più scambio P2P e LED più dinamici,
+     * con la batteria come sorgente primaria (meno rete). */
+    int reserve_wh = (int)((BATT_SHARE_SOC - g_soc) * BATT_CAP_WH);
+    int charge = 0;
+    if(reserve_wh > 0) {                 /* sotto la riserva: carica verso il 50% */
+      int surplus = -raw_wh;
+      charge = (surplus < reserve_wh) ? surplus : reserve_wh;
+      g_soc += (float)charge / BATT_CAP_WH;
+    }
+    g_net_after_wh = raw_wh + charge;    /* ≤ 0: surplus residuo OFFERTO alla comunità */
+    g_discharge_wh = 0;
+  } else {                               /* deficit → scarica */
+    int avail = (int)(g_soc * BATT_CAP_WH);
+    int discharge = (raw_wh < avail) ? raw_wh : avail;
+    g_soc -= (float)discharge / BATT_CAP_WH;
+    g_net_after_wh = raw_wh - discharge; /* ≥ 0: deficit residuo da chiedere */
+    g_discharge_wh = discharge;
+  }
+  if(g_soc < 0.0f) { g_soc = 0.0f; }
+  if(g_soc > 1.0f) { g_soc = 1.0f; }
+
+  update_source_led();
+}
+/*---------------------------------------------------------------------------*/
 /* Costruisce e pubblica la telemetria dello slot corrente (JSON, §4.1).      */
 static void
 publish_telemetry(void)
@@ -388,20 +525,24 @@ publish_telemetry(void)
 
   float gen = gen_data[idx][slot];
   float cons = cons_data[idx][slot];
-  float net = cons - gen;
-  int net_wh = (int)(net * 1000.0f + (net >= 0.0f ? 0.5f : -0.5f));
-  last_net_wh = net_wh;   /* memorizza per l'innesco della negoziazione (2.3) */
+  /* net riportato = residuo dopo batteria (battery_dispatch è già girato in questo
+   * slot): è il net-load realmente presentato a comunità/rete. gen/cons restano grezzi.
+   * In islanding il nodo è isolato: presenta net=0 (neutro) così la cloud non lo
+   * abbina come donatore/richiedente. Il LED usa invece il residuo reale (blackout). */
+  int net_ext = g_override ? 0 : g_net_after_wh;
+  last_net_wh = net_ext;   /* per l'innesco/quantità della negoziazione */
 
   fmt_kwh(s_gen, sizeof(s_gen), gen);
   fmt_kwh(s_cons, sizeof(s_cons), cons);
-  fmt_kwh(s_net, sizeof(s_net), net);
-  fmt_kwh(s_soc, sizeof(s_soc), SOC_PLACEHOLDER);
+  fmt_kwh(s_net, sizeof(s_net), net_ext / 1000.0f);
+  fmt_kwh(s_soc, sizeof(s_soc), g_soc);
 
   int len = snprintf(app_buffer, APP_BUFFER_SIZE,
                      "{\"node\":%u,\"ts\":%lu,\"gen\":%s,\"cons\":%s,"
-                     "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u}",
+                     "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u,\"day\":%d}",
                      node_num, (unsigned long)clock_seconds(),
-                     s_gen, s_cons, s_net, s_soc, ml_class_next(), seq);
+                     s_gen, s_cons, s_net, s_soc, ml_class_next(), seq,
+                     is_daytime() ? 1 : 0);
 
   if(len <= 0 || len >= APP_BUFFER_SIZE) {
     printf("MQTT: payload troppo lungo, telemetria saltata (slot=%u)\n", slot);
@@ -616,6 +757,21 @@ parse_status(const char *p, int len)
   return true;
 }
 /*---------------------------------------------------------------------------*/
+/* Ritardo prima del prossimo tentativo di connect: base*2^tentativi cappato a CAP,
+ * più un jitter che de-correla i retry simultanei. node_id (EUI-64, distinto per
+ * dongle) è mescolato nel jitter così nodi diversi scelgono offset diversi anche
+ * se il PRNG di Contiki parte dallo stesso seme. */
+static clock_time_t
+mqtt_backoff_delay(void)
+{
+  uint32_t mult = (mqtt_attempts < 4) ? (1u << mqtt_attempts) : 16u; /* cap esponente a 2^4 */
+  clock_time_t d = MQTT_BACKOFF_BASE * mult;
+  if(d > MQTT_BACKOFF_CAP) {
+    d = MQTT_BACKOFF_CAP;
+  }
+  return d + ((random_rand() + node_id) % (MQTT_BACKOFF_JITTER + 1));
+}
+/*---------------------------------------------------------------------------*/
 /* Handler eventi MQTT (invocato dal core in modo asincrono).                 */
 static void
 mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
@@ -624,6 +780,8 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
   case MQTT_EVENT_CONNECTED:
     printf("MQTT: connesso al broker\n");
     state = STATE_CONNECTED;
+    mqtt_attempts = 0;        /* connessione riuscita → azzera il backoff */
+    not_ready_slots = 0;      /* riparte pulito il conteggio del watchdog */
     etimer_set(&pub_timer, SLOT_INTERVAL);   /* avvia la cadenza di telemetria */
     break;
 
@@ -732,12 +890,21 @@ PROCESS_THREAD(prosumer_process, ev, data)
       }
 
       if(state == STATE_NET_OK) {
-        printf("MQTT: rete pronta, mi connetto a [%s]:%u\n",
-               broker_ip, DEFAULT_BROKER_PORT);
-        strcpy(broker_address, broker_ip);
-        mqtt_connect(&conn, broker_address, DEFAULT_BROKER_PORT,
-                     MQTT_KEEP_ALIVE, MQTT_CLEAN_SESSION_ON);
-        state = STATE_CONNECTING;
+        /* Connect ritardato da backoff+jitter: evita gli handshake TCP simultanei
+         * che, sotto la tempesta di join, lasciano la sessione semi-rotta. */
+        if(!mqtt_backoff_armed) {
+          etimer_set(&mqtt_backoff, mqtt_backoff_delay());
+          mqtt_backoff_armed = true;
+        } else if(etimer_expired(&mqtt_backoff)) {
+          printf("MQTT: rete pronta, mi connetto a [%s]:%u (tentativo %u)\n",
+                 broker_ip, DEFAULT_BROKER_PORT, mqtt_attempts);
+          strcpy(broker_address, broker_ip);
+          mqtt_connect(&conn, broker_address, DEFAULT_BROKER_PORT,
+                       MQTT_KEEP_ALIVE, MQTT_CLEAN_SESSION_ON);
+          mqtt_attempts++;
+          mqtt_backoff_armed = false;
+          state = STATE_CONNECTING;
+        }
       }
 
       if(state == STATE_CONNECTED) {
@@ -754,7 +921,12 @@ PROCESS_THREAD(prosumer_process, ev, data)
         }
         /* Una telemetria per slot: pubblica e avanza il tempo simulato. */
         if(etimer_expired(&pub_timer)) {
+          /* Dispacciamento batteria per lo slot: aggiorna soc/residuo/LED prima
+           * della telemetria e delle query /surplus. Gira anche se MQTT non è
+           * pronto (la batteria e il server CoAP sono indipendenti dal broker). */
+          battery_dispatch();
           if(mqtt_ready(&conn)) {
+            not_ready_slots = 0;   /* buffer TCP sano: azzera il watchdog */
             publish_telemetry();   /* aggiorna anche g_pred_cls (previsione ML) */
             /* Fase 3 — la negoziazione è guidata dalla cloud (community/<id>/status,
              * gestito in mqtt_event). Regime AUTONOMO (cloud silente da WATCHDOG_SLOTS):
@@ -766,13 +938,18 @@ PROCESS_THREAD(prosumer_process, ev, data)
              * innesco: la previsione muove davvero il comportamento. La quantità è
              * stimata dalla previsione (forecast_deficit_wh, da lag48), non dalla misura. */
             slots_since_status++;
-            if(g_pred_cls == ML_DEFICIT && !negotiating && !g_override &&
-               slots_since_status > WATCHDOG_SLOTS) {
-              g_deficit_wh = forecast_deficit_wh();
+            /* La batteria copre per prima: negozia solo se il deficit PREVISTO
+             * supera la carica disponibile, e chiede unicamente il residuo. */
+            int avail_wh = (int)(g_soc * BATT_CAP_WH);
+            int forecast_wh = forecast_deficit_wh();
+            if(g_pred_cls == ML_DEFICIT && forecast_wh > avail_wh &&
+               !negotiating && !g_override && slots_since_status > WATCHDOG_SLOTS) {
+              g_deficit_wh = forecast_wh - avail_wh;   /* solo ciò che la batteria non copre */
               g_have_target = false;   /* modalità autonoma (neighbor table) */
               negotiating = true;
-              printf("ML: previsto deficit prossimo slot -> negoziazione anticipata (%d Wh, "
-                     "cloud silente da %d slot)\n", g_deficit_wh, slots_since_status);
+              printf("ML: previsto deficit prossimo slot -> negoziazione anticipata "
+                     "(%d Wh residui, batteria %d Wh, cloud silente da %d slot)\n",
+                     g_deficit_wh, avail_wh, slots_since_status);
               process_poll(&negotiate_process);
             }
             /* Ri-registrazione se la cloud tace a lungo: l'id vive nella RAM del nodo,
@@ -784,6 +961,14 @@ PROCESS_THREAD(prosumer_process, ev, data)
             }
           } else {
             printf("MQTT: non pronto, telemetria rimandata (slot=%u)\n", slot);
+            /* Watchdog: se il buffer TCP resta incastrato (CONNECTED ma non pronto)
+             * per troppi slot, forza disconnect → reconnect (col backoff) per sbloccarlo. */
+            if(++not_ready_slots >= MQTT_WATCHDOG_SLOTS) {
+              printf("MQTT watchdog: %u slot non pronto -> disconnetto e riconnetto\n",
+                     not_ready_slots);
+              not_ready_slots = 0;
+              mqtt_disconnect(&conn);
+            }
           }
           /* 2.7: notifica push agli observer di /surplus (indipendente da MQTT). */
           notify_surplus_observers();
@@ -963,7 +1148,7 @@ PROCESS_THREAD(register_process, ev, data)
 /* Bottone — process dedicato, stile del lab dei prof (file_prof/Righetti,
  * "IOT_Lab_2", esempio button_hal): reagisce agli eventi del button-hal
  * (pressione, rilascio, periodico mentre è tenuto premuto). Il tasto UTENTE è
- * l'override/islanding del nodo: ogni rilascio commuta l'override ON/OFF.
+ * l'override/islanding del nodo: ogni pressione commuta l'override ON/OFF.
  * Process separato (come negotiate/register): non tocca la macchina a stati
  * MQTT; gli eventi del button-hal sono consegnati a tutti i process, ma gli
  * altri filtrano su TIMER/POLL e li ignorano. */
@@ -979,14 +1164,17 @@ PROCESS_THREAD(button_process, ev, data)
     if(ev == button_hal_press_event) {
       button_hal_button_t *btn = (button_hal_button_t *)data;
       printf("BUTTON: press (%s)\n", BUTTON_HAL_GET_DESCRIPTION(btn));
+      /* Toggle a scatto sulla pressione: un click commuta l'islanding (non va
+       * tenuto premuto), il successivo lo disattiva. Release/periodic sono solo
+       * diagnostici. */
+      if(btn->unique_id == BUTTON_HAL_ID_USER_BUTTON) {
+        toggle_override();
+      }
 
     } else if(ev == button_hal_release_event) {
       button_hal_button_t *btn = (button_hal_button_t *)data;
       printf("BUTTON: release (%s), durata %u s\n",
              BUTTON_HAL_GET_DESCRIPTION(btn), btn->press_duration_seconds);
-      if(btn->unique_id == BUTTON_HAL_ID_USER_BUTTON) {
-        toggle_override();
-      }
 
     } else if(ev == button_hal_periodic_event) {
       button_hal_button_t *btn = (button_hal_button_t *)data;

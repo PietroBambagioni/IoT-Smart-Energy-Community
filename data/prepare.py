@@ -45,16 +45,18 @@ CATEGORIES = ["GC", "CL", "GG"]
 # Le colonne orarie hanno etichette tipo "0:30", "1:00", ..., "0:00" (48 intervalli da 30 min).
 TIME_RE = re.compile(r"^\d{1,2}:\d{2}$")
 
-# Nodi prosumer del progetto: 5 Customer Ausgrid con serie 2010–2013 completa (1096 giorni),
-# FISSATI per riproducibilità. La selezione per "completezza" è ambigua (decine di Customer
-# hanno copertura piena → pari merito): pinnarli rende l'output deterministico e identico tra
-# le run. L'ordine della lista = mappatura sui nodi 1..N (Customer 1→nodo1, 3→nodo2, ...).
-# Customer 6 (5° nodo) è un DONATORE NETTO nella finestra invernale (genera ~50 / consuma
-# ~27 kWh in 14 gg): introduce surplus reale → la negoziazione P2P/closed-loop si attiva
-# (con i soli 4 originari, tutti consumatori, gli scambi erano pochi). I 6 dongle dell'esame
-# = 5 prosumer + 1 border router. Aggiungere un nodo NON cambia gli array dei nodi 1–4
-# (stessa finestra 2010-07-01→07-14): verificato byte-per-byte.
-PINNED_CUSTOMERS = [1, 3, 299, 300, 6]
+# Nodi prosumer del progetto: 5 Customer Ausgrid FISSATI per riproducibilità.
+# L'ordine della lista = mappatura sui nodi 1..N (157→nodo1, 75→nodo2, ...).
+# MIX RICCO DI PV (finestra ESTIVA 2012-01, vedi DEFAULT_START): 3 DONATORI
+# net-positivi a gennaio — 157 (PV 384% del consumo), 75 (162%), 24 (161%) — e 2
+# RICHIEDENTI PV-poveri — 300 (~37%), 3 (~41%). PV totale ≈ 164% del consumo nella
+# finestra: surplus reale → batterie che si riempiono, scambio P2P vivo, grid in
+# minoranza. La scelta precedente (1,3,299,300,6, finestra invernale 2010-07) era
+# realistica ma grid-dominante (PV ~14% del consumo); dettaglio in
+# docs/scelta_nodi_dataset.md. I 6 dongle dell'esame = 5 prosumer + 1 border router.
+PINNED_CUSTOMERS = [157, 75, 24, 300, 3]
+# Finestra estiva di default (più PV); override con --start. None = inizio asse comune.
+DEFAULT_START = "2012-01-05"
 
 
 def _find_header_row(path: Path) -> int:
@@ -176,7 +178,8 @@ def sanity_checks(df: pd.DataFrame) -> None:
     print("[check] sanity OK (net_load finito, no NaN, timestamp monotòno per nodo)")
 
 
-def export_header(df: pd.DataFrame, n_slots: int, header_path: Path) -> None:
+def export_header(df: pd.DataFrame, n_slots: int, header_path: Path,
+                  start: str | None = None) -> None:
     """
     Genera node_data.h: per ogni nodo gli array gen[] (=GG) e cons[] (=GC+CL)
     su una finestra di n_slots campioni contigui comuni a tutti i nodi.
@@ -189,8 +192,11 @@ def export_header(df: pd.DataFrame, n_slots: int, header_path: Path) -> None:
     cons_pv = df.pivot_table(index="timestamp", columns="node", values="cons")
     common = gen_pv.dropna(how="any").index.intersection(cons_pv.dropna(how="any").index)
     common = common.sort_values()
+    if start is not None:
+        common = common[common >= pd.Timestamp(start)]
     if len(common) < n_slots:
-        raise ValueError(f"Solo {len(common)} slot comuni a tutti i nodi, richiesti {n_slots}.")
+        raise ValueError(f"Solo {len(common)} slot comuni a tutti i nodi"
+                         f"{f' da {start}' if start else ''}, richiesti {n_slots}.")
     window = common[:n_slots]
 
     def fmt(values) -> str:
@@ -237,6 +243,9 @@ def main() -> None:
                     help="Customer Ausgrid da usare come nodi, in ordine (nodo 1..N). "
                          "Default fissato per riproducibilità; filtrati prima del melt per evitare l'OOM.")
     ap.add_argument("--n-slots", type=int, default=672, help="campioni per nodo nell'header (672 = 2 settimane)")
+    ap.add_argument("--start", type=str, default=DEFAULT_START,
+                    help="data di inizio finestra YYYY-MM-DD (default: finestra estiva con molto "
+                         "PV); passa '' per partire dall'inizio dell'asse comune")
     ap.add_argument("--csv", action="store_true", help="salva anche data/processed/nodes.csv (oltre al parquet)")
     args = ap.parse_args()
 
@@ -264,7 +273,7 @@ def main() -> None:
         ).to_csv(csv_path, index=False)
         print(f"[csv] scritto {csv_path}")
 
-    export_header(nodes, args.n_slots, args.header)
+    export_header(nodes, args.n_slots, args.header, start=args.start or None)
 
 
 if __name__ == "__main__":

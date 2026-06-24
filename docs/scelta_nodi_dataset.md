@@ -1,8 +1,50 @@
 # Scelta dei nodi prosumer dal dataset Ausgrid
 
 Esame: **5 dongle nRF52840 come prosumer + 1 border router** → servono **5 serie**
-dati distinte (`N_NODES=5`). Il progetto partiva da 4 Customer (1, 3, 299, 300);
-questo documento motiva l'aggiunta del **5° nodo = Customer 6**.
+dati distinte (`N_NODES=5`).
+
+## Scelta ATTUALE (2026-06-24): mix ricco di PV in finestra estiva
+
+`PINNED_CUSTOMERS=[157, 75, 24, 300, 3]` + finestra **estiva** `DEFAULT_START="2012-01-05"`
+(2012-01-05 → 01-18, 672 slot). I primi tre sono **donatori net-positivi a gennaio**
+(generano più di quanto consumano), gli ultimi due **richiedenti** PV-poveri:
+
+| nodo | Customer | PV/consumo (gen 2012) | ruolo |
+|---|---|---|---|
+| 1 | 157 | ~384% | donatore forte |
+| 2 | 75  | ~162% | donatore |
+| 3 | 24  | ~161% | donatore |
+| 4 | 300 | ~37%  | richiedente |
+| 5 | 3   | ~41%  | richiedente |
+
+PV totale della comunità ≈ **164%** del consumo → batterie che si riempiono di giorno,
+surplus reale da scambiare, **grid in minoranza**.
+
+**Perché si è cambiato.** La scelta precedente (sotto) era **realistica ma grid-dominante**:
+nella finestra invernale 2010-07 il PV copriva solo **~14%** del consumo → il LED restava
+~80-95% sul **rosso** (rete). Verificato che **non era un problema di tuning** della batteria
+(da 2 a 10 kWh il grid scendeva solo dal 95% al 94%): mancava proprio il solare. Solo un
+mix di clienti ad alto PV in finestra estiva risolve il bilancio energetico.
+
+**Finding — boot scaglionato (decisivo per il verde).** Con i nodi **sincroni** (stesso slot)
+il verde resta ~5%: tutti hanno surplus a mezzogiorno e deficit di notte *insieme*, quindi
+niente da scambiare (serve la batteria). Ma sui dongle reali i nodi si accendono **uno alla
+volta** (lo si fa già per evitare la congestione al join RPL/MQTT) → ognuno parte a un punto
+diverso della propria serie di 14 giorni → i cicli giorno/notte si **desincronizzano** →
+**scambio P2P reale**: misurato **verde 40-45%, grid 10-15%** (contro 5%/49% in lockstep).
+
+> **Residuo:** `model.h` (ML a bordo) va **ri-addestrato** sul nuovo dataset
+> (`python ml/export_model.py --csv data/processed/nodes.csv --out-h ml/model.h --also firmware/prosumer/model.h`):
+> l'albero attuale è generico su `lag1/lag48/roll6/hour` ma allenato sui vecchi Customer.
+
+---
+
+## Scelta PRECEDENTE (storico, superata): 4 consumatori + Customer 6 in finestra invernale
+
+> ⚠️ **Superata** dalla scelta sopra. Conservata per tracciabilità. Partiva da 4 Customer
+> (1, 3, 299, 300, tutti consumatori in finestra invernale 2010-07) e motivava l'aggiunta
+> del **5° nodo = Customer 6** come unico donatore — soluzione che rendeva il sistema
+> grid-dominante (PV ~14% del consumo).
 
 ## Criteri
 

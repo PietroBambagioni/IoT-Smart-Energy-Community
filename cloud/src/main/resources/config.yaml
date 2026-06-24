@@ -9,11 +9,13 @@ mqtt:
     price: "community/price"
 
 coap:
-  # CoapServer Californium legato all'indirizzo IPv6 lato tun (raggiungibile dai nodi)
+  # CoapServer Californium legato all'indirizzo IPv6 lato tun (raggiungibile dai nodi).
+  # NB: gli script demo (demo_up.sh/demo_services.sh) usano il prefisso fd11::/64 di
+  # default e sovrascrivono questo valore via env COAP_BIND_ADDRESS=fd11::1 (Config.strEnv).
   bind_address: "fd00::1"
   port: 5683
   registry_path: "/registry"
-  node_prefix: "fd00::"      # IID Cooja: nodo N -> <prefix>20N:N:N:N (usa fd11:: se collisione prefisso, vedi guida 2.7)
+  node_prefix: "fd00::"      # legacy/Cooja: nodo N -> <prefix>20N:N:N:N. Su dongle l'indirizzo è REALE (EUI-64), appreso da NodeAddressRegistry → questo prefisso non serve più per il PUT /source
 
 db:
   jdbc_url: "jdbc:mysql://localhost:3306/comunita"

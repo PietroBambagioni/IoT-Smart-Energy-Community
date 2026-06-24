@@ -701,19 +701,24 @@ Il **bottone** è sul *nodo* (Contiki **`button-hal`**, esempio del **Lab 2 Righ
 **override locale**: fa *disobbedire* il nodo alla cloud, dimostrandone l'autonomia. Semantica scelta (una,
 semplice, **visibile**):
 
-> **Bottone = toggle "islanding".** Ogni **rilascio** del tasto utente commuta il flag `g_override`:
-> ON → il nodo si isola, forza `active_source="battery"` e **LED giallo**, **sospende la negoziazione P2P**;
-> OFF → torna a `grid` + **LED rosso** e riobbedisce. Sotto override il nodo **rifiuta i `PUT /source` della
-> cloud con `5.03 Service Unavailable`** (`res-source.c` consulta `prosumer_override_active()`): l'override
-> locale **sovrascrive** il comando centrale.
+> **Bottone = toggle "islanding".** Ogni **pressione** del tasto utente commuta il flag `g_override`
+> (toggle a scatto, non va tenuto premuto): ON → il nodo si isola e gira su PV+batteria, **LED giallo**
+> (o **spento** se la batteria è scarica = blackout); OFF → riconnesso (grid backstop → verde se la cloud
+> lo serve). *(Dettaglio batteria/LED: §14.1–14.3.)*
+
+**Isolamento completo dalla comunità** (altrimenti gli altri nodi continuerebbero a prendere energia dal
+nodo islanded — bug osservato e corretto sul campo): la `§4.1` (telemetria) è **congelata**, quindi
+l'override **non** è un campo del payload; invece il nodo **si presenta neutro** alla comunità e applica
+l'isolamento localmente: (a) la telemetria riporta **`net=0`** → la cloud non lo abbina (né donatore né
+richiedente); (b) **`/surplus`=0** → i peer non lo vedono come donatore; (c) **`/allocate` e `/source`
+rifiutano con `5.03 Service Unavailable`** (`res-*.c` consultano `prosumer_override_active()`); (d) la
+negoziazione P2P in uscita è sospesa (`!g_override`). Più robusto del flag e non tocca il contratto.
 
 Implementazione: process dedicato `button_process` (eventi `button_hal_press/release/periodic_event`,
-`unique_id == BUTTON_HAL_ID_USER_BUTTON`), `toggle_override()`. **Nota di design**: la `§4.1` (telemetria)
-è **congelata** → l'override **non** è propagato come campo in telemetria; invece di farsi "escludere dal
-matching" via flag, il nodo **applica l'isolamento localmente** (rifiuto `5.03` + negoziazione sospesa), che
-è più robusto e non tocca il contratto. Perché questa scelta: è **visiva** (il LED cambia subito → perfetta
-per la demo), è un **override reale** (il nodo disobbedisce → autonomia edge), e si **collega** allo scenario
-"guasto" della Fase 4 (un nodo isolato = una forma di intermittenza). Guida: `docs/guida_test_bottone.md`.
+toggle su `press`, `unique_id == BUTTON_HAL_ID_USER_BUTTON`), `toggle_override()`. Perché questa scelta: è
+**visiva** (il LED cambia subito → perfetta per la demo), è un **override reale** (il nodo disobbedisce →
+autonomia edge), e si **collega** allo scenario "guasto" della Fase 4 (un nodo isolato = una forma di
+intermittenza). Guida: `docs/guida_test_bottone.md`.
 
 ### 10.6 Il tradeoff e come l'abbiamo risolto (watchdog → fallback P2P)
 Centralizzando la decisione nella cloud si **perderebbe resilienza**: se la cloud è giù (o la rete verso il
@@ -978,3 +983,84 @@ conversione non introduce deriva. (Accuratezza test: **0.843**, baseline lag48 0
 - **Edge ML:** modello che decide sul dispositivo, non in cloud.
 - **Closed-loop:** l'attuazione dipende dalla misura, in anello continuo.
 - **M1…M5:** le milestone delle Fasi 1…5.
+
+---
+
+## 14. Aggiornamento 2026-06-24 — batteria, LED, bottone islanding, dataset PV-ricco
+
+Questa sezione integra §9 (prosumer.c) e §3.9 (LED) con il lavoro più recente. **In sintesi**: ogni nodo ha ora una **batteria locale** che si frappone tra PV e rete/comunità; il **bottone** è diventato un toggle di **islanding**; il **LED giallo** è stato corretto per il dongle; il **dataset** è passato a un mix ricco di PV in finestra estiva.
+
+### 14.1 Il modello batteria sul nodo (`prosumer.c`)
+
+**Idea.** Prima il nodo poteva stare solo su *rete* (rosso) o *comunità* (verde): la batteria non esisteva, era una scritta. Ora la gerarchia di dispacciamento è quella reale di un prosumer:
+
+```
+PV → autoconsumo → batteria propria → comunità P2P → rete (backstop)
+```
+
+Il nodo **si auto-bilancia con la batteria PRIMA** di rivolgersi agli altri, e a tutti (telemetria, `/surplus`, matching cloud) riporta il **net residuo** *dopo* la batteria.
+
+**`battery_dispatch(void)`** — chiamata **una volta per slot**, all'inizio del tick (prima di `publish_telemetry` e prima che una `GET /surplus` possa leggere lo stato). Costanti: `BATT_CAP_WH=8000` (8 kWh), `BATT_SHARE_SOC=0.50` (riserva del 50%). Stato: `g_soc` (carica `[0..1]`, init 0.50), `g_net_after_wh` (residuo), `g_discharge_wh` (Wh erogati nello slot), `g_blackout`.
+- calcola `raw_wh = round((cons−gen)·1000)` (>0 deficit, <0 surplus) dello slot;
+- **surplus** (`raw_wh<0`): carica la batteria **fino al 50%** (`reserve_wh=(0.50−g_soc)·CAP`, carica solo se la riserva non è piena); il surplus **oltre la riserva** diventa `g_net_after_wh<0` = offerta alla comunità → così il nodo **condivide solo con `soc≥0.50`** (più scambio P2P, batteria come sorgente primaria);
+- **deficit** (`raw_wh>0`): scarica la batteria (`min(deficit, soc·CAP)`), `g_net_after_wh` = deficit **residuo** da chiedere a comunità/rete;
+- clamp `g_soc∈[0,1]`; poi chiama `update_source_led()`.
+
+**`update_source_led(void)`** — il LED in funzione dello stato, ricalcolato ogni slot (e a ogni toggle del bottone). Regole:
+- **islanding** (`g_override`): **giallo** se la batteria regge (`g_net_after_wh≤0`), **spento** (`leds_off`) se è scarica e il deficit resta scoperto (blackout/load-shedding, con log una sola volta via `g_blackout`); mai verde/rosso (il nodo è isolato);
+- **normale**: **giallo** se la batteria copre tutto da sola (`g_net_after_wh==0 && g_discharge_wh>0`, cloud silente); altrimenti **non tocca il LED** → ci pensa il `PUT /source` della cloud (verde=comunità / rosso=rete). Questo compone senza conflitti: "batteria copre tutto" coincide con "residuo≈0 → la cloud non manda comandi".
+
+**`is_daytime(void)`** — `bool`: ricava l'ora dallo slot (`(slot%48)/2`, come la feature ML `hour`) e ritorna `hour∈[6,20)`. Va in telemetria come `"day":1|0`.
+
+**Effetti sulle funzioni esistenti** (§9):
+- **`publish_telemetry`**: `net` riportato = `g_net_after_wh` (residuo dopo batteria; `gen`/`cons` restano grezzi), `soc` = `g_soc` **reale** (non più `SOC_PLACEHOLDER`), + campo `"day"`; `last_net_wh = g_net_after_wh` (per i trigger).
+- **`prosumer_surplus_str`** (risorsa `/surplus`): ritorna il **surplus residuo** = `−g_net_after_wh/1000` (offre ai peer solo ciò che resta dopo aver caricato la batteria).
+- **`prosumer_soc_str`** (risorsa `/soc`): ritorna `g_soc` reale.
+- **Trigger ML della negoziazione anticipata**: ora **gated dalla batteria** — scatta solo se `g_pred_cls==ML_DEFICIT` **e** `forecast_deficit_wh() > g_soc·BATT_CAP_WH`, e chiede solo il **residuo** (`forecast − batteria`). Se la batteria copre la previsione, non negozia.
+
+> **Nota cloud:** nessuna modifica al codice Java. La cloud matcha su `measurements.net_load`, che ora è il residuo → abbina deficit/surplus *residui*, esattamente ciò che vogliamo. La `Policy.SOC` diventa **reale** (prima ordinava su un `soc` placeholder).
+
+### 14.2 Il LED giallo sul dongle nRF52840 (fix hardware)
+
+Sul mote `cooja` `LEDS_YELLOW` è definito (`LEDS_CONF_YELLOW=2`) e `leds_set` funziona. Sul **dongle** invece `LEDS_CONF_YELLOW` **non esiste** → `LEDS_YELLOW = LEDS_COLOUR_NONE = 0` → `leds_set(LEDS_YELLOW)` **non accende nulla** (era il bug "il giallo non si vede"). Il LED RGB del dongle è `negative_logic` (gestito da leds-arch) e il giallo = rosso+verde dello stesso RGB. Verificato sul campo (con l'app diagnostica throwaway `firmware/led-test/`) che la chiamata giusta è **`leds_single_on(LEDS_YELLOW)`**, da precedere con `leds_off(LEDS_ALL)` perché `leds_single_on` **non spegne** gli altri LED:
+
+**`led_yellow(void)`** = `leds_off(LEDS_ALL); leds_single_on(LEDS_YELLOW);`. Usata nei 3 punti che prima facevano `leds_set(LEDS_YELLOW)` (`update_source_led` ×2 + `prosumer_set_source` caso `battery`). Rosso/verde restano `leds_set(LEDS_RED|LEDS_GREEN)`. Portabile: su cooja `LEDS_YELLOW` è un indice valido, quindi `leds_single_on(LEDS_YELLOW)` accende comunque il giallo.
+
+### 14.3 Il bottone = islanding (`button_process` + `toggle_override`)
+
+Il bottone non significa più "usa la batteria" (ora la batteria si usa da sola): significa **islanding** = isolarsi da comunità e rete. **`button_process`** (process dedicato, stile Lab 2 `button_hal`) ora commuta su **pressione** (`button_hal_press_event`) ed è un **toggle a scatto** (un click entra, il successivo esce; non va tenuto premuto; release/periodic sono solo log).
+
+**`toggle_override(void)`**:
+- **ON**: `g_override=true`; log `ISLANDING ON: scollegato da comunità e rete, autonomo su PV+batteria`; chiama `update_source_led()` → giallo se la batteria regge, spento se scarica. **Isolamento completo dalla comunità** (altrimenti gli altri nodi continuerebbero a prendere energia dal nodo islanded): (a) la P2P *in uscita* è sospesa (guard `!g_override` su ramo cloud-directed e watchdog); (b) la **telemetria** presenta `net=0` (neutro) → la cloud non lo abbina come donatore/richiedente (non c'è bisogno di un flag dedicato); (c) **`/surplus`** ritorna 0 → i peer non lo vedono come donatore; (d) **`res-allocate`** e **`res-source`** rifiutano con **5.03**. Internamente la batteria continua a girare e il LED usa il residuo *reale* (per il blackout): l'eventuale surplus PV oltre la riserva è curtailato, l'eventuale deficit oltre la batteria è load-shed.
+- **OFF**: `g_override=false`; LED **rosso** (riconnesso, grid backstop → la cloud può servirlo dalla comunità = verde al prossimo ciclo); log `ISLANDING OFF`.
+
+Tabella LED risultante: normale → giallo (batteria copre) / verde (comunità) / rosso (rete); islanding → giallo (batteria) / **spento** (batteria scarica). Verde/rosso non compaiono mai in islanding.
+
+### 14.4 Le risorse CoAP del nodo, file per file (`firmware/prosumer/resources/`)
+
+Tutte le risorse usano il modulo `coap-engine` di Contiki-NG e leggono/scrivono lo stato del nodo tramite l'interfaccia `prosumer-app.h` (le `prosumer_*` vivono in `prosumer.c`). Sono attivate da `prosumer.c` con `coap_activate_resource`.
+
+- **`res-surplus.c`** — `GET /surplus`, **Observable** (`EVENT_RESOURCE` con attributo `obs`, Fase 2.7). `res_get_handler` scrive il valore di `prosumer_surplus_str` (surplus **residuo dopo batteria** in kWh "S.mmm", >0 offre / <0 chiede) con content-format `TEXT_PLAIN`. `res_event_handler` chiama `coap_notify_observers(&res_surplus)`: è innescato da `prosumer.c` (`notify_surplus_observers` → `res_surplus.trigger()`) **push-on-delta** quando il surplus varia oltre `SURPLUS_OBS_DELTA_WH`=50 Wh. È la risorsa che un peer interroga per sapere quanto può cedere.
+- **`res-soc.c`** — `GET /soc` (RESOURCE normale). `res_get_handler` scrive `prosumer_soc_str` (stato di carica **reale** `[0..1]`, "0.mmm", `TEXT_PLAIN`). Usata diagnosticamente e dalla policy SOC (la cloud però legge il `soc` dalla telemetria, non da qui).
+- **`res-allocate.c`** — `POST /allocate`, **CON**. `res_post_handler` legge i tre parametri form `from`, `to`, `amount` (`coap_get_post_variable`), li valida (lunghezze nei buffer), poi chiama `prosumer_on_allocate(from,to,amount)` (per ora **logga** lo scambio) → risponde `2.04 CHANGED` (o `4.00` se mancano i parametri). È l'endpoint che il *donatore* riceve quando il richiedente conferma uno scambio.
+- **`res-source.c`** — `PUT /source`, **CON** → **LED**. `res_put_handler`: **se il nodo è in islanding** (`prosumer_override_active()`) risponde **5.03 Service Unavailable** (il comando della cloud non può cambiare la sorgente di un nodo isolato); altrimenti legge il parametro form `source` e chiama `prosumer_set_source(sb)` → accende il LED (grid=rosso `leds_set`, community=verde `leds_set`, battery=giallo `led_yellow`) → `2.04 CHANGED` (o `4.00`). È l'attuatore comandato dalla cloud (`CommandClient.putSource`).
+- **`res-neighbors.c`** — `GET /neighbors` (diagnostica). `res_get_handler` itera la **neighbor table IPv6/RPL** (`uip_ds6_nbr_head/next`) e serializza una riga per vicino `"<indirizzo> <stato_NDP> <ruolo>"` dove `<ruolo>` è `parent` per il default router (BR/uplink, `uip_ds6_defrt_choose`) o `peer` per gli altri; `state_str` mappa lo stato NDP (REACHABLE/STALE/…). Sola lettura, self-contained (non tocca lo stato prosumer). La CLI `neighbors <id>` la interroga e annota l'id di ogni vicino per IID (`NodeAddressRegistry.idForAddress`).
+
+### 14.5 Il dataset PV-ricco (`data/prepare.py`)
+
+**Perché è cambiato.** Coi 5 Customer precedenti (1,3,299,300,6) in finestra **invernale** (2010-07), il PV generava solo **~14%** del consumo della comunità → il `net` era quasi sempre deficit → il LED restava ~80-95% sul **rosso** (rete), pochissimo verde/giallo. Misurato che **non era un problema di tuning** (batteria più grande spostava il grid dal 95% al 94%): mancava proprio il solare nella finestra.
+
+**La modifica.** `PINNED_CUSTOMERS=[157,75,24,300,3]` — un **mix ricco di PV**: 3 donatori net-positivi a gennaio (157=PV 384% del consumo, 75=162%, 24=161%) + 2 richiedenti (300≈37%, 3≈41%). Nuovo argomento **`--start YYYY-MM-DD`** (default `DEFAULT_START="2012-01-05"`, **estate**) che filtra la finestra: in `export_header`, `window = common[common>=start][:n_slots]` (con `--start ''` si torna all'inizio dell'asse comune). Risultato: PV ≈ **164%** del consumo → batterie che si riempiono, surplus reale da scambiare.
+
+**Il finding sullo scaglionamento.** Con i nodi **sincroni** (tutti allo stesso slot) il verde resta basso (~5%) perché hanno surplus e deficit *negli stessi istanti* → niente da scambiare, serve la batteria. Ma sui dongle reali i nodi si accendono **uno alla volta** (lo si fa già per evitare la congestione al join): ognuno parte a un punto diverso della propria serie di 14 giorni → i cicli giorno/notte si **desincronizzano** → quando un nodo è a "mezzogiorno" (surplus) un altro è a "notte" (deficit) → **scambio P2P reale**: misurato verde **40-45%** e grid **10-15%** (contro 5%/49% in lockstep). Quindi sull'hardware il verde è dominante. *(`node_data.h` è stato rigenerato e ricommittato; `model.h` resta da ri-addestrare sul nuovo dataset — l'albero è generico ma allenato sui vecchi Customer.)*
+
+### 14.6 Mappa rapida: cosa è cambiato dove
+
+| File | Modifica |
+|---|---|
+| `firmware/prosumer/prosumer.c` | `battery_dispatch`, `update_source_led`, `is_daytime`, `led_yellow` (nuove); `toggle_override`/`button_process` (islanding su pressione); `publish_telemetry` (net=residuo, soc reale, `day`); `prosumer_surplus_str`/`prosumer_soc_str` (valori reali); trigger ML gated dalla batteria; `BATT_CAP_WH=8000`, `BATT_SHARE_SOC=0.50` |
+| `firmware/prosumer/resources/res-surplus.c`, `res-soc.c` | ritornano i valori reali (surplus residuo, soc reale) — invariate nella forma |
+| `data/prepare.py` | `PINNED_CUSTOMERS=[157,75,24,300,3]`, `DEFAULT_START`, arg `--start` |
+| `firmware/prosumer/node_data.h` | rigenerato (5 nodi PV-ricchi, finestra 2012-01-05→01-18) |
+| `scripts/demo_up.sh`, `demo_services.sh` | default `PREFIX=fd11::1/64` (evita collisione fd00) |
+| **cloud Java** | **nessuna modifica** (matcha sul residuo, `Policy.SOC` ora reale) |

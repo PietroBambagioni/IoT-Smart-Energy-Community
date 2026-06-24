@@ -2,8 +2,8 @@
 #
 # demo_services.sh — porta su SOLO i servizi host, SENZA flashare i dongle:
 #   1) Mosquitto (listener IPv6 esplicito)
-#   2) tunnel tunslip6 -> crea fd00::1 sull'host (richiede il BR gia' flashato e collegato)
-#   3) Cloud App Java (dopo il tunnel: il suo server CoAP fa bind su [fd00::1]:5683)
+#   2) tunnel tunslip6 -> crea fd11::1 sull'host (richiede il BR gia' flashato e collegato)
+#   3) Cloud App Java (dopo il tunnel: il suo server CoAP fa bind su [fd11::1]:5683)
 #
 # Variante di demo_up.sh che salta i due passi di flash (border router + prosumer):
 # usala quando i dongle sono GIA' programmati e vuoi solo riavviare lo stack host
@@ -29,11 +29,12 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONTIKI="${CONTIKI:-$HOME/contiki-ng}"
 CLOUD_JAR="$REPO_ROOT/cloud/target/cloud-0.1.0.jar"
 TUNSLIP="$CONTIKI/tools/serial-io/tunslip6"
-# Prefisso del tunnel. Override se la LAN usa gia' fd00::/64 (collisione: nodi
-# irraggiungibili da host): PREFIX=fd11::1/64 scripts/demo_services.sh — ma allora
-# aggiorna anche i define nel firmware (MQTT_BROKER_IP_ADDR, COAP_CLOUD_EP) e config.yaml.
-PREFIX="${PREFIX:-fd00::1/64}"
-PREFIX_ADDR="${PREFIX%%/*}"   # fd00::1 (senza /64), per il check di raggiungibilita'
+# Prefisso del tunnel. Default fd11::/64 (come demo_up.sh: molte LAN usano gia'
+# fd00::/64 -> collisione). NB: demo_services.sh NON riflasha i prosumer, quindi
+# PREFIX deve combaciare col CLOUD_HOST con cui i dongle sono stati flashati (cioe'
+# lo STESSO PREFIX usato in demo_up.sh). Override a fd00::1/64 di conseguenza.
+PREFIX="${PREFIX:-fd11::1/64}"
+PREFIX_ADDR="${PREFIX%%/*}"   # fd11::1 (senza /64), per il check di raggiungibilita'
 
 RUN_DIR="/tmp/community-demo"
 PID_MOSQ="$RUN_DIR/mosquitto.pid"

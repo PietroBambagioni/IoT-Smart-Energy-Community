@@ -38,6 +38,7 @@ matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana*
   - **3.9** ✅ **id dinamico assegnato dalla cloud** (build firmware + Java OK; runtime Cooja da spuntare): per un **firmware identico su tutti i dongle** (esame: 5 prosumer nRF52840 + BR, scalabile a qualsiasi N), l'id non è più `(node_id-1)%N_NODES` (su hardware `node_id` viene dall'EUI-64 → collisione mod N → `client_id` MQTT duplicati → flapping) ma **assegnato dalla cloud** al `POST /registry` e ritornato nella risposta. Cloud: `coap/IdAllocator` (idempotente `IID→id`), `RegistryResource` assegna+ritorna l'id, `CommandClient`/`Dispatcher` usano l'**indirizzo reale** dal `NodeAddressRegistry` per `PUT /source`. Nodo (`prosumer.c`): boot riordinato (CoAP register → id in RAM → MQTT), retry/backoff, ri-registrazione su silenzio cloud. Dettaglio: [`docs/design_id_dinamico.md`](docs/design_id_dinamico.md).
   - **Bottone** (override/islanding) ✅ e **decisione ML-driven** (negoziazione anticipata) ✅ — codice + verifica offline; runtime Cooja/dongle da spuntare.
   - **Mancano**: la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`, bottone, negoziazione anticipata ML-driven).
+- ✅ **Batteria locale + LED giallo + bottone islanding + dataset PV-ricco** (2026-06-24): ogni nodo ha una **batteria** (`battery_dispatch`, gerarchia PV→batteria→comunità→rete; `BATT_CAP_WH=8000`, `soc` reale, `net` riportato = residuo); il **bottone** è un toggle di **islanding** (isola il nodo su PV+batteria, LED giallo / spento a batteria scarica); il **LED giallo** sul dongle si accende con `leds_single_on(LEDS_YELLOW)` (`LEDS_YELLOW` non è un colore nativo lì); il **dataset** è un mix ricco di PV in finestra estiva (`157,75,24,300,3`, `2012-01-05`). Con i dongle **accesi uno alla volta** i cicli giorno/notte si desincronizzano → tanto **verde** (P2P) e poco grid. `model.h` da ri-addestrare sul nuovo dataset.
 - ✅ **ML (§5)** — notebook Colab `ml/train.ipynb` + `ml/export_model.py` → `model.h` (vedi Fase 3.6). ❌ **Fasi 4–5**: 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
 
 ## Codice dei prof (`file_prof/`)
@@ -80,7 +81,7 @@ python data/prepare.py --raw data/raw --out data/processed
 ```
 Note:
 - `prepare.py` **auto-rileva l'header** dei CSV (i file reali hanno una riga di banner prima dell'header).
-- I 4 nodi sono **fissati** (`--customers 1,3,299,300`, default) e filtrati **prima** del `melt`. `node_data.h` è **committato** (il compagno lo ha senza rigenerarlo); `nodes.parquet` resta **gitignorato**. Entrambi si rigenerano con questo comando.
+- I 5 nodi sono **fissati** (`--customers 157,75,24,300,3`, default — mix ricco di PV: 3 donatori + 2 richiedenti) su una **finestra estiva** (`--start 2012-01-05`, default; `--start ''` per l'inizio dell'asse comune), filtrati **prima** del `melt`. `node_data.h` è **committato** (il compagno lo ha senza rigenerarlo); `nodes.parquet` resta **gitignorato**. Entrambi si rigenerano con questo comando. *(La scelta precedente era invernale e PV-povera → grid-dominante; dettaglio in [`docs/scelta_nodi_dataset.md`](docs/scelta_nodi_dataset.md).)*
 - Il melt su tutti i ~300 Customer (~39M righe) andava in **OOM**: ora il filtro pre-melt lo evita (picco RAM ~0.9 GB), con output identico.
 
 ### 1b. Modello ML a bordo ✅
@@ -141,7 +142,20 @@ coap-client -m put -L 17 -e 'source=community' 'coap://[<ip-nodo>]/source'   # �
 coap-client -m post -L 17 -e 'from=3&to=1&amount=0.2' 'coap://[<ip-nodo>]/allocate'
 ```
 
-> **Gotcha collisione prefisso `fd00::/64`**: se la LAN dell'host usa già `fd00::/64`, ping/CoAP verso i nodi escono su `en0` invece che nel tunnel → tutti irraggiungibili. Fix: host-route `/128` su `utun11` o prefisso `fd11::/64`. Procedura completa nel test Observe: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
+> **Gotcha collisione prefisso `fd00::/64`**: se la LAN dell'host usa già `fd00::/64` (border router Thread/Matter), ping/CoAP verso i nodi escono su `en0` invece che nel tunnel → tutti irraggiungibili. Per questo gli script demo usano `fd11::/64` di **default**. Procedura completa nel test Observe: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
+
+### 4b. Hardware reale (dongle nRF52840) — bring-up automatico
+
+Per l'esame i nodi girano su **5 dongle nRF52840 + 1 border router**. Lo script orchestra tutta la catena (pulizia → Mosquitto → flash di **un** BR → tunnel `tunslip6` → Cloud App → flash dei prosumer), fermandosi ai prompt di **RESET/DFU** fisici:
+
+```bash
+scripts/demo_up.sh                 # prefisso fd11::1/64 di default (no collisione fd00)
+BR_PORT=/dev/cu.usbmodemXXXX scripts/demo_up.sh   # riprendi senza riflashare il BR
+scripts/demo_services.sh           # solo servizi host (BR/prosumer già flashati)
+scripts/demo_up.sh stop            # spegne tutto (log/PID in /tmp/community-demo/)
+```
+
+`demo_up.sh` riflasha i prosumer con `CLOUD_HOST="$PREFIX_ADDR"`, quindi firmware/tunnel/bind CoAP restano coerenti con la singola variabile `PREFIX`. **Accendi/inserisci i dongle UNO ALLA VOLTA** (aspetta `mqtt=1` + `seq` crescente): evita la congestione al join *e* desincronizza i cicli giorno/notte → scambio P2P (LED verdi) reale. Guida: [`docs/guida_test_hardware_dongle.md`](docs/guida_test_hardware_dongle.md).
 
 ### 5. Grafana ✅ (Fase 1.7 — milestone M1)
 
