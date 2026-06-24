@@ -43,8 +43,14 @@
 #include "model.h"
 
 /*---------------------------------------------------------------------------*/
+/* Host della cloud/broker lato tun (= indirizzo host del tunnel tunslip6).
+ * Default fd00::1; overridabile a build-time (make ... CLOUD_HOST=fd11::1)
+ * quando la LAN dell'host usa gia' fd00::/64 e i nodi sono irraggiungibili. */
+#ifndef CLOUD_HOST
+#define CLOUD_HOST              "fd00::1"
+#endif
 /* Configurazione MQTT (contratto §4.1; broker Mosquitto sull'host via tun).   */
-#define MQTT_BROKER_IP_ADDR     "fd00::1"
+#define MQTT_BROKER_IP_ADDR     CLOUD_HOST
 #define DEFAULT_BROKER_PORT     1883
 #define MQTT_KEEP_ALIVE         60                 /* secondi */
 #define MAX_TCP_SEGMENT_SIZE    32
@@ -76,7 +82,7 @@
 
 /* Endpoint CoAP della cloud (Californium legato lato tun, §1.3): la registrazione
  * CoAP (2.5) ne specchia la /registry. Porta CoAP di default (5683). */
-#define COAP_CLOUD_EP           "coap://[fd00::1]:5683"
+#define COAP_CLOUD_EP           "coap://[" CLOUD_HOST "]:5683"
 
 /* Buffer (dimensioni come nel lab). */
 #define BUFFER_SIZE             64
@@ -97,6 +103,13 @@
  * suo riavvio: l'id vive nella RAM del nodo, che non si ri-registra da solo). */
 #define REGISTER_BACKOFF        (CLOCK_SECOND * 3)
 #define RE_REGISTER_SLOTS       30
+
+/* Heartbeat su seriale: una riga di stato leggibile (make login) ogni N tick
+ * della macchina a stati. Stampa SEMPRE, in qualunque stato — anche bloccato in
+ * INIT/CONNECTING o con MQTT non pronto — così da seriale si vede se il nodo è
+ * vivo e cosa sta aspettando (diagnosi di link/alimentazione marginali). A 0.5 s
+ * a tick, 12 tick ≈ 6 s. */
+#define HEARTBEAT_TICKS         12
 
 /*---------------------------------------------------------------------------*/
 /* Stati del client MQTT (come nel lab Vallati). Variabili di stato globali:
@@ -120,6 +133,7 @@ static char app_buffer[APP_BUFFER_SIZE];
 
 static struct etimer periodic_timer;   /* tick macchina a stati */
 static struct etimer pub_timer;        /* cadenza telemetria (SLOT_INTERVAL) */
+static unsigned hb_ticks;              /* tick dall'ultimo heartbeat su seriale */
 
 static unsigned idx;        /* indice nei dati: 0..N_NODES-1 */
 static unsigned node_num;   /* id logico assegnato dalla cloud: 1..N (0 = non assegnato) */
@@ -337,6 +351,21 @@ toggle_override(void)
     active_source = "grid";
     leds_set(LEDS_RED);
     printf("BUTTON: override OFF -> torno al controllo cloud (grid)\n");
+  }
+}
+/*---------------------------------------------------------------------------*/
+/* Nome leggibile dello stato MQTT (per l'heartbeat su seriale).              */
+static const char *
+state_name(uint8_t s)
+{
+  switch(s) {
+  case STATE_INIT:         return "INIT";
+  case STATE_NET_OK:       return "NET_OK";
+  case STATE_CONNECTING:   return "CONNECTING";
+  case STATE_CONNECTED:    return "CONNECTED";
+  case STATE_DISCONNECTED: return "DISCONNECTED";
+  case STATE_REGISTERING:  return "REGISTERING";
+  default:                 return "?";
   }
 }
 /*---------------------------------------------------------------------------*/
@@ -662,6 +691,19 @@ PROCESS_THREAD(prosumer_process, ev, data)
 
     if((ev == PROCESS_EVENT_TIMER && data == &periodic_timer) ||
        ev == PROCESS_EVENT_POLL) {
+
+      /* Heartbeat su seriale: stampa SEMPRE (qualunque stato), così da make login
+       * si vede se il nodo è vivo e cosa sta aspettando. Solo sul tick del timer
+       * (non sui poll) per cadenza costante. */
+      if(ev == PROCESS_EVENT_TIMER && data == &periodic_timer &&
+         ++hb_ticks >= HEARTBEAT_TICKS) {
+        hb_ticks = 0;
+        printf("STATO: %s net=%d mqtt=%d node=%u slot=%u seq=%u src=%s override=%d "
+               "cls=%s\n",
+               state_name(state), have_connectivity() ? 1 : 0,
+               mqtt_ready(&conn) ? 1 : 0, node_num, slot, seq, active_source,
+               g_override ? 1 : 0, class_name(g_pred_cls));
+      }
 
       if(state == STATE_INIT) {
         if(have_connectivity()) {

@@ -22,6 +22,14 @@ MODULES_REL += ./resources
 # sono trattati come errori.
 CFLAGS += -Wno-unused-parameter
 
+# Host della cloud/broker lato tun (MQTT_BROKER_IP_ADDR + COAP_CLOUD_EP). Default
+# fd00::1; override per la collisione di prefisso (LAN host gia' su fd00::/64):
+#   make ... prosumer CLOUD_HOST=fd11::1
+# Le virgolette doppie dentro singole ('"..."') sopravvivono al passaggio
+# make->shell->cc lasciando una stringa literal al compilatore.
+CLOUD_HOST ?= fd00::1
+CFLAGS += -DCLOUD_HOST='"$(CLOUD_HOST)"'
+
 # Build hardware (dongle nRF52840, target `nrf52840` come nei lab Righetti, o il
 # piu' recente `nrf`): le toolchain arm-none-eabi recenti (binutils >= 2.39) emettono
 # "LOAD segment with RWX permissions"; Contiki-NG lo rende fatale (-Wl,--fatal-warnings)

@@ -56,6 +56,20 @@ public final class Config {
         return String.valueOf(get(path));
     }
 
+    /**
+     * Come {@link #str}, ma una variabile d'ambiente, se valorizzata, ha la
+     * precedenza sul valore in config.yaml. Serve a derivare il bind CoAP dal
+     * prefisso del tunnel senza editare il file committato (es. demo_services.sh
+     * esporta COAP_BIND_ADDRESS=fd11::1 quando gira con PREFIX=fd11::1/64).
+     */
+    public String strEnv(String envVar, String... path) {
+        String env = System.getenv(envVar);
+        if (env != null && !env.isBlank()) {
+            return env;
+        }
+        return str(path);
+    }
+
     public int integer(String... path) {
         return ((Number) get(path)).intValue();
     }

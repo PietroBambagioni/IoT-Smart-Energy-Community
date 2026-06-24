@@ -68,7 +68,7 @@ public final class App {
         IdAllocator allocator = new IdAllocator();
 
         CoapServer coap = startCoapServer(
-                cfg.str("coap", "bind_address"),
+                cfg.strEnv("COAP_BIND_ADDRESS", "coap", "bind_address"),
                 cfg.integer("coap", "port"),
                 db, addresses, allocator);
 

@@ -69,7 +69,11 @@ cleanup_existing() {
   if pgrep -f "mosquitto.*mosq-iot" >/dev/null 2>&1; then
     pkill -f "mosquitto.*mosq-iot" 2>/dev/null && echo "   mosquitto (demo) precedente chiuso"
   fi
-  [ -f "$PID_CLOUD" ] && kill "$(cat "$PID_CLOUD")" 2>/dev/null && echo "   cloud precedente chiusa"
+  # Chiude QUALSIASI istanza orfana della cloud (anche non tracciata nel PID file):
+  # una vecchia tiene [fd00::1]:5683 e il nuovo bind CoAP fallirebbe.
+  if pgrep -f "cloud-0.1.0.jar" >/dev/null 2>&1; then
+    pkill -f "cloud-0.1.0.jar" 2>/dev/null && echo "   cloud precedente chiusa"
+  fi
   rm -f "$PID_MOSQ" "$PID_TUN" "$PID_CLOUD"
   sleep 1
 }
@@ -196,8 +200,10 @@ done
 c_green "   tunnel su ($PREFIX_ADDR presente, log $LOG_TUN)"
 
 # -------------------------------------------------------------------- 4) Cloud App
-c_blue ">> [4/5] Cloud App (bind CoAP su [fd00::1]:5683 — richiede il tunnel su)"
-( cd "$REPO_ROOT/cloud" && nohup java -jar "$CLOUD_JAR" > "$LOG_CLOUD" 2>&1 & echo $! > "$PID_CLOUD" )
+c_blue ">> [4/5] Cloud App (bind CoAP su [$PREFIX_ADDR]:5683 — richiede il tunnel su)"
+# Il bind CoAP segue il prefisso del tunnel: con PREFIX=fd11::1/64 l'host non ha
+# fd00::1 e il bind di default fallirebbe. COAP_BIND_ADDRESS sovrascrive config.yaml.
+( cd "$REPO_ROOT/cloud" && COAP_BIND_ADDRESS="$PREFIX_ADDR" nohup java -jar "$CLOUD_JAR" > "$LOG_CLOUD" 2>&1 & echo $! > "$PID_CLOUD" )
 c_blue ">> verifico l'avvio della cloud..."
 ok=0
 for _ in $(seq 1 15); do
@@ -216,7 +222,11 @@ c_green "   cloud accesa (pid $(cat "$PID_CLOUD"), log $LOG_CLOUD)"
 c_blue ">> [5/5] Prosumer"
 echo "   Metti in DFU TUTTI i prosumer: premi RESET (SW2) su ciascuno (LED rosso pulsa)."
 pause "Pronti? Invio per flashare i prosumer..."
-"$REPO_ROOT/scripts/flash_dongles.sh" prosumer || die "flash prosumer fallito (dongle in DFU? RESET premuto?)"
+# Il firmware deve puntare cloud/broker al prefisso del tunnel (CLOUD_HOST=PREFIX_ADDR);
+# altrimenti i nodi cercano fd00::1 e non si registrano. distclean: make traccia i
+# timestamp, non i CFLAGS -> senza, un cambio di prefisso non ricompilerebbe prosumer.c.
+make -C "$REPO_ROOT/firmware/prosumer" TARGET=$TARGET BOARD=$BOARD distclean >/dev/null 2>&1
+CLOUD_HOST="$PREFIX_ADDR" "$REPO_ROOT/scripts/flash_dongles.sh" prosumer || die "flash prosumer fallito (dongle in DFU? RESET premuto?)"
 
 # -------------------------------------------------------------------- riepilogo
 echo
