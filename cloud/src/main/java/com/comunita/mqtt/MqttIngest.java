@@ -1,6 +1,7 @@
 package com.comunita.mqtt;
 
 import com.comunita.db.Db;
+import com.comunita.metrics.MetricsCollector;
 import com.comunita.model.Device;
 import com.comunita.model.Telemetry;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,6 +33,12 @@ public final class MqttIngest implements MqttCallback {
     private final String registryTopic;
     private final Db db;
     private final ObjectMapper json = new ObjectMapper();
+    private MetricsCollector metrics;   // Fase 4: PDR/#msg + guardia inconsistenza (nullable)
+
+    /** Collega il collettore di metriche (Fase 4). */
+    public void setMetrics(MetricsCollector metrics) {
+        this.metrics = metrics;
+    }
 
     public MqttIngest(String broker, String clientId, String telemetryTopic,
                       String registryTopic, Db db) throws MqttException {
@@ -91,6 +98,30 @@ public final class MqttIngest implements MqttCallback {
         System.out.printf("price -> %s %s%n", topic, payload);
     }
 
+    /**
+     * Pubblica il nuovo slot di telemetria su community/slot: broadcast cloud→nodi
+     * (Fase 4, scenario congestione). Tutti i nodi cambiano insieme il data rate
+     * → traffico sincronizzato. QoS 1 (comando di controllo, deve arrivare).
+     */
+    public void publishSlot(int slotMs) throws MqttException {
+        String topic = "community/slot";
+        String payload = String.format(Locale.US, "{\"slot_ms\":%d}", slotMs);
+        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
+        System.out.printf("slot -> %s %s%n", topic, payload);
+    }
+
+    /**
+     * Pubblica la modalità CoAP della negoziazione su community/coapmode: broadcast
+     * cloud→nodi (Fase 4, adattivo #2). non=true → i nodi negoziano in NON
+     * (non-confirmable); non=false → CON. QoS 1 (comando di controllo).
+     */
+    public void publishCoapMode(boolean non) throws MqttException {
+        String topic = "community/coapmode";
+        String payload = String.format(Locale.US, "{\"non\":%d}", non ? 1 : 0);
+        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
+        System.out.printf("coapmode -> %s %s%n", topic, payload);
+    }
+
     @Override
     public void messageArrived(String topic, MqttMessage message) {
         try {
@@ -101,6 +132,13 @@ public final class MqttIngest implements MqttCallback {
                 return;
             }
             Telemetry t = json.readValue(message.getPayload(), Telemetry.class);
+            // Fase 4: PDR/#msg + scarto dei dati inconsistenti (duplicati / fuori
+            // ordine, non reboot). record() ritorna false → non persistere.
+            if (metrics != null && !metrics.record(t.node, t.seq, t.gen, t.cons, t.ntx, t.nok)) {
+                System.out.printf("ingest %s -> node=%d seq=%d SCARTATO (dato inconsistente)%n",
+                        topic, t.node, t.seq);
+                return;
+            }
             db.insertMeasurement(t);
             System.out.printf("ingest %s -> node=%d seq=%d net=%.3f%n",
                     topic, t.node, t.seq, t.net);

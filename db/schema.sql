@@ -42,5 +42,9 @@ CREATE TABLE IF NOT EXISTS metrics (
   msg_rate    FLOAT,                 -- messaggi/sec ricevuti
   self_cons   FLOAT,                 -- self-consumption comunità
   grid_import FLOAT,                 -- import dalla rete
+  neg_tx      INT,                   -- Fase 4: messaggi CoAP di negoziazione (finestra)
+  neg_ok      INT,                   -- Fase 4: allocazioni riuscite (finestra)
   INDEX (scenario, adaptive, ts)
 );
+-- DB già creato (colonne neg_* aggiunte dopo): applicare una volta
+--   ALTER TABLE metrics ADD COLUMN neg_tx INT, ADD COLUMN neg_ok INT;

@@ -1,5 +1,7 @@
 package com.comunita.coap;
 
+import com.comunita.metrics.MetricsCollector;
+
 import org.eclipse.californium.core.CoapClient;
 import org.eclipse.californium.core.CoapResponse;
 import org.eclipse.californium.core.coap.MediaTypeRegistry;
@@ -23,14 +25,27 @@ import java.io.IOException;
  */
 public final class CommandClient {
 
+    private MetricsCollector metrics;   // Fase 4: campiona la latenza del CON (nullable)
+
+    /** Collega il collettore di metriche (Fase 4). */
+    public void setMetrics(MetricsCollector metrics) {
+        this.metrics = metrics;
+    }
+
     /** PUT /source su un nodo al suo indirizzo IPv6 reale. true se successo. */
     public boolean putSource(String ipv6, String source) {
         String uri = "coap://[" + ipv6 + "]/source";
         CoapClient client = new CoapClient(uri);
+        // Latenza = RTT del CoAP CON misurato lato cloud (orologio unico, §metriche):
+        // System.nanoTime() attorno alla put bloccante di Californium.
+        long t0 = System.nanoTime();
         try {
             CoapResponse r = client.put("source=" + source,
                     MediaTypeRegistry.TEXT_PLAIN);
             boolean ok = r != null && r.isSuccess();
+            if (ok && metrics != null) {
+                metrics.recordLatency((System.nanoTime() - t0) / 1_000_000.0);
+            }
             System.out.printf("CoAP PUT %s source=%s -> %s%n", uri, source,
                     r == null ? "timeout" : r.getCode());
             return ok;

@@ -36,6 +36,8 @@ public final class ControlLoop implements Runnable {
     @Override
     public void run() {
         try {
+            // Esclude i nodi stale dal matching (rilevamento/risposta ai guasti):
+            // un nodo morto/silente non viene più comandato né conteggiato.
             List<NodeState> nodes = db.latestStates(staleSeconds);
             if (nodes.isEmpty()) {
                 return; // nessuna telemetria fresca: niente da decidere

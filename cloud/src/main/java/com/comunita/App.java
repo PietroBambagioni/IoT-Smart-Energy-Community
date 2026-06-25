@@ -9,7 +9,9 @@ import com.comunita.control.ControlLogic;
 import com.comunita.control.ControlLoop;
 import com.comunita.control.Dispatcher;
 import com.comunita.control.Policy;
+import com.comunita.control.RunState;
 import com.comunita.db.Db;
+import com.comunita.metrics.MetricsCollector;
 import com.comunita.mqtt.MqttIngest;
 
 import org.eclipse.californium.core.CoapServer;
@@ -59,6 +61,17 @@ public final class App {
                 cfg.str("mqtt", "topics", "telemetry"),
                 cfg.str("mqtt", "topics", "registry"),
                 db);
+
+        // Fase 4 (stress test): stato runtime (scenario/adaptive, da CLI) + collettore
+        // di metriche (PDR/#msg dalla telemetria, latenza dai CoAP CON, rilevamento guasti).
+        RunState run = new RunState();
+        MetricsCollector metrics = new MetricsCollector(
+                db, run, ingest,
+                cfg.integer("metrics", "period_s"),
+                cfg.integer("metrics", "fail_timeout_s"),
+                cfg.dbl("metrics", "sat_pdr"),
+                cfg.integer("metrics", "sat_windows"));
+        ingest.setMetrics(metrics);
         ingest.start();
 
         // Fase 3: directory in-memory id-nodo → indirizzo IPv6 reale, appresa dalla
@@ -76,14 +89,18 @@ public final class App {
         ControlLogic logic = new ControlLogic();
         logic.setPolicy(Policy.valueOf(cfg.str("control", "policy")));
         CommandClient commandClient = new CommandClient();
+        commandClient.setMetrics(metrics);   // Fase 4: latenza dei CoAP CON
         Dispatcher dispatcher = new Dispatcher(
                 ingest, commandClient, addresses);
         ControlLoop loop = new ControlLoop(
                 db, logic, dispatcher, cfg.integer("control", "stale_timeout_s"));
 
         int period = cfg.integer("control", "loop_period_s");
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        int metricsPeriod = cfg.integer("metrics", "period_s");
+        ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
         scheduler.scheduleAtFixedRate(loop, period, period, TimeUnit.SECONDS);
+        // Flush periodico delle metriche su `metrics` (Fase 4).
+        scheduler.scheduleAtFixedRate(metrics::flush, metricsPeriod, metricsPeriod, TimeUnit.SECONDS);
 
         CountDownLatch shutdown = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -102,7 +119,7 @@ public final class App {
         // Gira su un thread daemon e condivide gli oggetti vivi (ControlLogic,
         // MqttIngest, Db) → i comandi hanno effetto immediato sul control loop.
         Cli cli = new Cli(logic, ingest, db, cfg.integer("control", "stale_timeout_s"),
-                addresses, commandClient);
+                addresses, commandClient, run);
         Thread cliThread = new Thread(cli::loop, "cli");
         cliThread.setDaemon(true);
         cliThread.start();

@@ -61,6 +61,20 @@
 /* Un nuovo slot dati + una telemetria ogni 2 s di sim (1 giorno ~ 96 s). */
 #define SLOT_INTERVAL           (CLOCK_SECOND * 2)
 
+/* Fase 4 (stress: congestione di rete). Lo slot di telemetria è settabile a
+ * RUNTIME dalla cloud (CLI "set-slot <ms>" → broadcast su community/slot): tutti
+ * i nodi cambiano insieme il data rate (telemetria + negoziazione) → traffico
+ * sincronizzato. Default = SLOT_INTERVAL (2 s); con uno slot più corto il numero
+ * di messaggi al secondo cresce → congestione misurabile (latenza, PDR, #msg). */
+#define SLOT_TOPIC              "community/slot"
+#define SLOT_INTERVAL_MIN       (CLOCK_SECOND / 10)   /* 100 ms: floor anti-0 */
+
+/* Fase 4 (adattivo #2): la cloud, sotto congestione, broadcast su community/coapmode
+ * {"non":1} → il nodo usa CoAP NON (non-confirmable) nella negoziazione P2P invece di
+ * CON: niente ACK/ritrasmissioni → meno traffico/latenza quando la rete è satura, al
+ * prezzo dell'affidabilità. {"non":0} torna a CON. */
+#define COAP_MODE_TOPIC         "community/coapmode"
+
 /* Soglia in Wh/slot (== epsilon = 0.05 kWh del piano): floor minimo della
  * quantità chiesta nella negoziazione anticipata e soglia delle notifiche
  * Observe /surplus. La DECISIONE di classe (surplus/neutro/deficit) la prende il
@@ -157,7 +171,8 @@ static char pub_topic[BUFFER_SIZE];
 static char app_buffer[APP_BUFFER_SIZE];
 
 static struct etimer periodic_timer;   /* tick macchina a stati */
-static struct etimer pub_timer;        /* cadenza telemetria (SLOT_INTERVAL) */
+static struct etimer pub_timer;        /* cadenza telemetria (g_slot_interval) */
+static clock_time_t g_slot_interval = SLOT_INTERVAL;  /* slot runtime (Fase 4: CLI set-slot) */
 static unsigned hb_ticks;              /* tick dall'ultimo heartbeat su seriale */
 
 static struct etimer mqtt_backoff;     /* ritardo prima del connect (anti-congestione join) */
@@ -192,6 +207,12 @@ static int g_deficit_wh;        /* deficit da coprire (Wh), passato al negoziato
 static int g_peer_surplus_wh;   /* surplus del vicino interrogato (Wh) */
 static bool g_surplus_valid;    /* la GET /surplus ha avuto risposta */
 static bool negotiating;        /* negoziazione in corso → niente ri-entranza */
+
+/* Fase 4 (adattivo #2 + contatori): modalità CoAP della negoziazione e metriche. */
+static bool g_coap_non;         /* true: negozia in NON (non-confirmable); false: CON */
+static uint32_t g_neg_tx;       /* contatore: richieste CoAP di negoziazione inviate */
+static uint32_t g_neg_ok;       /* contatore: allocazioni andate a buon fine */
+static bool g_allocate_ok;      /* esito dell'ultima POST /allocate (per g_neg_ok) */
 
 /* Fase 3 — negoziazione guidata dalla cloud (community/<id>/status) + watchdog. */
 static char status_topic[BUFFER_SIZE];   /* community/<id>/status (sottoscritto) */
@@ -539,10 +560,12 @@ publish_telemetry(void)
 
   int len = snprintf(app_buffer, APP_BUFFER_SIZE,
                      "{\"node\":%u,\"ts\":%lu,\"gen\":%s,\"cons\":%s,"
-                     "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u,\"day\":%d}",
+                     "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u,\"day\":%d,"
+                     "\"ntx\":%lu,\"nok\":%lu}",
                      node_num, (unsigned long)clock_seconds(),
                      s_gen, s_cons, s_net, s_soc, ml_class_next(), seq,
-                     is_daytime() ? 1 : 0);
+                     is_daytime() ? 1 : 0,
+                     (unsigned long)g_neg_tx, (unsigned long)g_neg_ok);
 
   if(len <= 0 || len >= APP_BUFFER_SIZE) {
     printf("MQTT: payload troppo lungo, telemetria saltata (slot=%u)\n", slot);
@@ -653,10 +676,13 @@ client_surplus_handler(coap_message_t *response)
 static void
 client_allocate_handler(coap_message_t *response)
 {
+  g_allocate_ok = false;
   if(response == NULL) {
+    /* In NON non c'è ritrasmissione: il timeout è atteso/più frequente sotto carico. */
     printf("CoAP client: POST /allocate -> timeout\n");
     return;
   }
+  g_allocate_ok = (response->code >> 5) == 2;   /* classe 2.xx = successo */
   printf("CoAP client: POST /allocate -> %u.%02u\n",
          response->code >> 5, response->code & 0x1f);
 }
@@ -757,6 +783,32 @@ parse_status(const char *p, int len)
   return true;
 }
 /*---------------------------------------------------------------------------*/
+/* Fase 4 (congestione) — parse di community/slot: {"slot_ms":N}. Imposta
+ * g_slot_interval (con floor SLOT_INTERVAL_MIN) e ritorna true se valido. */
+static bool
+apply_slot_config(const char *p, int len)
+{
+  const char *s = find_after(p, len, "\"slot_ms\":");
+  long ms = 0;
+  int rem, i;
+
+  if(s == NULL) {
+    return false;
+  }
+  rem = len - (int)(s - p);
+  for(i = 0; i < rem && s[i] >= '0' && s[i] <= '9'; i++) {
+    ms = ms * 10 + (s[i] - '0');
+  }
+  if(ms <= 0) {
+    return false;
+  }
+  g_slot_interval = (clock_time_t)((CLOCK_SECOND * ms) / 1000);
+  if(g_slot_interval < SLOT_INTERVAL_MIN) {
+    g_slot_interval = SLOT_INTERVAL_MIN;
+  }
+  return true;
+}
+/*---------------------------------------------------------------------------*/
 /* Ritardo prima del prossimo tentativo di connect: base*2^tentativi cappato a CAP,
  * più un jitter che de-correla i retry simultanei. node_id (EUI-64, distinto per
  * dongle) è mescolato nel jitter così nodi diversi scelgono offset diversi anche
@@ -782,7 +834,7 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
     state = STATE_CONNECTED;
     mqtt_attempts = 0;        /* connessione riuscita → azzera il backoff */
     not_ready_slots = 0;      /* riparte pulito il conteggio del watchdog */
-    etimer_set(&pub_timer, SLOT_INTERVAL);   /* avvia la cadenza di telemetria */
+    etimer_set(&pub_timer, g_slot_interval);   /* avvia la cadenza di telemetria */
     break;
 
   case MQTT_EVENT_DISCONNECTED:
@@ -796,6 +848,28 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
      * esecutore-client e contatta il donatore indicato (GET /surplus + POST
      * /allocate). Reagisce solo al PROPRIO topic di status. */
     struct mqtt_message *msg = (struct mqtt_message *)data;
+    if(msg != NULL && strcmp(msg->topic, SLOT_TOPIC) == 0) {
+      /* Fase 4 — la cloud cambia il data rate (stress congestione). Applica il
+       * nuovo slot e riarma subito il timer di telemetria sul nuovo valore. */
+      if(apply_slot_config((const char *)msg->payload_chunk,
+                           (int)msg->payload_length)) {
+        printf("SLOT: nuovo intervallo telemetria = %lu tick (%lu/s CLOCK)\n",
+               (unsigned long)g_slot_interval, (unsigned long)CLOCK_SECOND);
+        etimer_set(&pub_timer, g_slot_interval);
+      }
+      break;
+    }
+    if(msg != NULL && strcmp(msg->topic, COAP_MODE_TOPIC) == 0) {
+      /* Fase 4 (adattivo #2): {"non":1} → negoziazione in NON; {"non":0} → CON. */
+      const char *m = find_after((const char *)msg->payload_chunk,
+                                 (int)msg->payload_length, "\"non\":");
+      if(m != NULL) {
+        g_coap_non = (*m == '1');
+        printf("COAP mode: negoziazione %s\n",
+               g_coap_non ? "NON (non-confirmable)" : "CON (confirmable)");
+      }
+      break;
+    }
     if(msg != NULL && strcmp(msg->topic, status_topic) == 0) {
       slots_since_status = 0;   /* la cloud è viva → resetta il watchdog */
       if(parse_status((const char *)msg->payload_chunk, (int)msg->payload_length)
@@ -916,8 +990,10 @@ PROCESS_THREAD(prosumer_process, ev, data)
         /* Fase 3: sottoscrizione (una volta) al canale di comando della cloud. */
         if(registered && !subscribed && mqtt_ready(&conn)) {
           mqtt_subscribe(&conn, NULL, status_topic, MQTT_QOS_LEVEL_1);
+          mqtt_subscribe(&conn, NULL, SLOT_TOPIC, MQTT_QOS_LEVEL_1);       /* Fase 4: data rate */
+          mqtt_subscribe(&conn, NULL, COAP_MODE_TOPIC, MQTT_QOS_LEVEL_1);  /* Fase 4: CON/NON */
           subscribed = true;
-          printf("MQTT: subscribe %s\n", status_topic);
+          printf("MQTT: subscribe %s + %s + %s\n", status_topic, SLOT_TOPIC, COAP_MODE_TOPIC);
         }
         /* Una telemetria per slot: pubblica e avanza il tempo simulato. */
         if(etimer_expired(&pub_timer)) {
@@ -1060,9 +1136,12 @@ PROCESS_THREAD(negotiate_process, ev, data)
     for(pi = 0; pi < npeers && !done; pi++) {
       coap_endpoint_snprint(ep_str, sizeof(ep_str), &peers[pi]);
 
-      coap_init_message(request, COAP_TYPE_CON, COAP_GET, 0);
+      coap_init_message(request, g_coap_non ? COAP_TYPE_NON : COAP_TYPE_CON,
+                        COAP_GET, 0);
       coap_set_header_uri_path(request, "/surplus");
-      printf("CoAP client: GET %s/surplus\n", ep_str);
+      g_neg_tx++;   /* Fase 4: messaggio di negoziazione inviato */
+      printf("CoAP client: GET %s/surplus (%s)\n", ep_str,
+             g_coap_non ? "NON" : "CON");
       COAP_BLOCKING_REQUEST(&peers[pi], request, client_surplus_handler);
 
       if(!g_surplus_valid || g_peer_surplus_wh <= 0) {
@@ -1078,11 +1157,17 @@ PROCESS_THREAD(negotiate_process, ev, data)
       peer_label = peers[pi].ipaddr.u8[15];
       blen = snprintf(body, sizeof(body), "from=%u&to=%u&amount=%s",
                       peer_label, node_num, s_amount);
-      coap_init_message(request, COAP_TYPE_CON, COAP_POST, 0);
+      coap_init_message(request, g_coap_non ? COAP_TYPE_NON : COAP_TYPE_CON,
+                        COAP_POST, 0);
       coap_set_header_uri_path(request, "/allocate");
       coap_set_payload(request, (uint8_t *)body, blen);
-      printf("CoAP client: POST %s/allocate  %s\n", ep_str, body);
+      g_neg_tx++;   /* Fase 4: messaggio di negoziazione inviato */
+      printf("CoAP client: POST %s/allocate  %s (%s)\n", ep_str, body,
+             g_coap_non ? "NON" : "CON");
       COAP_BLOCKING_REQUEST(&peers[pi], request, client_allocate_handler);
+      if(g_allocate_ok) {
+        g_neg_ok++;   /* Fase 4: allocazione confermata */
+      }
       done = true;   /* allocazione richiesta: negoziazione conclusa */
     }
 

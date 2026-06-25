@@ -68,6 +68,16 @@ public final class Db implements AutoCloseable {
             + "ON m.node = g.node AND m.ts = g.mx "
             + "WHERE m.ts >= UTC_TIMESTAMP() - INTERVAL ? SECOND";
 
+    /*
+     * Campione di metriche dello stress test (§4.4, Fase 4): una riga per finestra
+     * di campionamento, etichettata con scenario + adaptive per le due serie in
+     * Grafana (con/senza adattamento). ts in UTC come measurements.
+     */
+    private static final String INSERT_METRIC =
+            "INSERT INTO metrics (ts, scenario, adaptive, latency_ms, pdr, msg_rate, "
+            + "self_cons, grid_import, neg_tx, neg_ok) "
+            + "VALUES (UTC_TIMESTAMP(), ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
     private final HikariDataSource ds;
 
     public Db(String jdbcUrl, String user, String password, int poolSize) {
@@ -115,6 +125,26 @@ public final class Db implements AutoCloseable {
             ps.setString(2, source);
             ps.setString(3, led);
             ps.setString(4, lastCmd);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Inserisce un campione di metriche dello stress test (Fase 4). */
+    public void insertMetric(String scenario, boolean adaptive, double latencyMs,
+                             double pdr, double msgRate, double selfCons, double gridImport,
+                             int negTx, int negOk)
+            throws SQLException {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement(INSERT_METRIC)) {
+            ps.setString(1, scenario);
+            ps.setBoolean(2, adaptive);
+            ps.setDouble(3, latencyMs);
+            ps.setDouble(4, pdr);
+            ps.setDouble(5, msgRate);
+            ps.setDouble(6, selfCons);
+            ps.setDouble(7, gridImport);
+            ps.setInt(8, negTx);
+            ps.setInt(9, negOk);
             ps.executeUpdate();
         }
     }

@@ -13,7 +13,9 @@ static void res_get_handler(coap_message_t *request, coap_message_t *response,
 RESOURCE(res_soc,
          "title=\"State of charge [0..1]\";rt=\"energy\"",
          res_get_handler,
-         NULL, NULL, NULL);
+         NULL,
+         NULL,
+         NULL);
 
 static void
 res_get_handler(coap_message_t *request, coap_message_t *response,

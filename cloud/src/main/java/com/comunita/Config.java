@@ -73,4 +73,8 @@ public final class Config {
     public int integer(String... path) {
         return ((Number) get(path)).intValue();
     }
+
+    public double dbl(String... path) {
+        return ((Number) get(path)).doubleValue();
+    }
 }

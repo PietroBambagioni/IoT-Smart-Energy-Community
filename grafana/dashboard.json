@@ -1,0 +1,252 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_MYSQL",
+      "label": "MySQL",
+      "description": "Datasource MySQL del DB 'comunita' (Session timezone = UTC).",
+      "type": "datasource",
+      "pluginId": "mysql",
+      "pluginName": "MySQL"
+    }
+  ],
+  "__requires": [
+    { "type": "datasource", "id": "mysql", "name": "MySQL", "version": "1.0.0" },
+    { "type": "panel", "id": "timeseries", "name": "Time series", "version": "" },
+    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "11.0.0" }
+  ],
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["comunita", "iot", "stress"],
+  "templating": {
+    "list": [
+      {
+        "name": "scenario",
+        "label": "Scenario",
+        "type": "custom",
+        "query": "baseline,congestion,failure",
+        "current": { "selected": true, "text": "congestion", "value": "congestion" },
+        "options": [
+          { "selected": false, "text": "baseline", "value": "baseline" },
+          { "selected": true, "text": "congestion", "value": "congestion" },
+          { "selected": false, "text": "failure", "value": "failure" }
+        ],
+        "includeAll": false,
+        "multi": false
+      }
+    ]
+  },
+  "time": { "from": "now-15m", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Comunita P2P - Demo completa",
+  "uid": "comunita-demo",
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Net-load per nodo (kWh) - operativita normale",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "custom": { "drawStyle": "line", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", net_load AS \"value\", CONCAT('nodo ', node) AS \"metric\" FROM measurements WHERE $__timeFilter(ts) ORDER BY ts"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "SoC batteria per nodo",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", soc AS \"value\", CONCAT('nodo ', node) AS \"metric\" FROM measurements WHERE $__timeFilter(ts) ORDER BY ts"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "PDR - $scenario (con/senza adattamento)",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "drawStyle": "line", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", pdr AS \"con adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 1 ORDER BY ts"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", pdr AS \"senza adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 0 ORDER BY ts"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Latenza CoAP (ms) - $scenario (con/senza adattamento)",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": {
+        "defaults": { "unit": "ms", "min": 0, "custom": { "drawStyle": "line", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", latency_ms AS \"con adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 1 ORDER BY ts"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", latency_ms AS \"senza adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 0 ORDER BY ts"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Messaggi/s ricevuti dal cloud - $scenario (con/senza adattamento)",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": {
+        "defaults": { "unit": "cps", "min": 0, "custom": { "drawStyle": "line", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", msg_rate AS \"con adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 1 ORDER BY ts"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", msg_rate AS \"senza adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 0 ORDER BY ts"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Negoziazione CoAP - $scenario (adattivo #2 CON/NON)",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "line", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", neg_tx AS \"msg negoziazione\", neg_ok AS \"allocazioni ok\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' ORDER BY ts"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Nodi attivi (rilevamento guasto)",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "line", "lineInterpolation": "stepAfter", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroup(ts, '10s') AS \"time\", COUNT(DISTINCT node) AS \"nodi attivi\" FROM measurements WHERE $__timeFilter(ts) GROUP BY 1 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Self-consumption vs import rete (kWh) - $scenario",
+      "type": "timeseries",
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "custom": { "drawStyle": "line", "spanNulls": true } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"time\", self_cons AS \"self-consumption\", grid_import AS \"import rete\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' ORDER BY ts"
+        }
+      ]
+    }
+  ]
+}

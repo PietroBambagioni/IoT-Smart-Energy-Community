@@ -28,4 +28,10 @@ control:
   loop_period_s: 5
   stale_timeout_s: 15       # 3x intervallo telemetria atteso
 
+metrics:                    # Fase 4 — campionamento metriche stress test
+  period_s: 10              # finestra: ogni N s una riga in `metrics`
+  fail_timeout_s: 15        # nodo silente da > questo => FAILED (rilevamento guasto)
+  sat_pdr: 0.85             # PDR sotto cui la rete è "satura"
+  sat_windows: 3            # finestre sature consecutive prima di adattarsi (3*period_s = durata visibile su Grafana)
+
 codec: "JSON"               # JSON | CBOR (leva adattiva)
