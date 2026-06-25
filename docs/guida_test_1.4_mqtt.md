@@ -144,7 +144,7 @@ Sottoscrive tutti i topic `community/...` e stampa topic + payload.
 
 **Mote output del prosumer in Cooja:**
 ```
-avvio: node_id=1 -> idx=0 node=1 (N_NODES=4, N_SLOTS=672)
+avvio: node_id=1 -> idx=0 node=1 (N_NODES=5, N_SLOTS=672)
 MQTT: client_id=prosumer-1 topic=community/1/telemetry broker=[fd00::1]:1883
 MQTT: rete pronta, mi connetto a [fd00::1]:1883
 MQTT: connesso al broker

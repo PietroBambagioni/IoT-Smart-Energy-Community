@@ -271,10 +271,10 @@ Senza Cooja/MySQL, queste verifiche girano su host e sono già passate:
   (5 nodi × 672): **0** mismatch di classe vs scikit-learn → l'indicizzazione
   `lag1/lag48/roll6/hour` del firmware è corretta.
 - **Decisione ML-driven:** la previsione di deficit (`g_pred_cls==ML_DEFICIT`) innesca la
-  negoziazione anticipata; simulazione su `node_data.h`: i 4 consumatori prevedono deficit
-  nel 63–92% degli slot, il donatore Customer 6 nello 0% → comportamento coerente per nodo.
+  negoziazione anticipata; simulazione su `node_data.h`: i nodi richiedenti (300, 3) prevedono
+  deficit nella maggior parte degli slot, i donatori (157/75/24) molto di rado → comportamento coerente per nodo.
 - **Notebook:** `ml/train.ipynb` eseguito end-to-end (nbconvert) senza errori,
-  rigenera lo stesso `model.h` (accuratezza test 0.843 vs baseline 0.825).
+  rigenera lo stesso `model.h` (accuratezza test 0.855 vs baseline 0.851).
 
 La build Java (`mvn package`, 9/9 test) va eseguita sulla macchina con JDK 17 +
 Maven: la sandbox di sviluppo ha solo un JRE 11 e niente accesso a Maven Central.

@@ -59,12 +59,11 @@ proprio per questo che il deploy su hardware funziona senza un binario-per-nodo.
 - `firmware/prosumer/node_data.h` e `model.h` sono **committati** (rigenerabili con
   `data/prepare.py` e `ml/export_model.py`).
 
-> **Dati (aggiornato).** Ora i nodi embeddati sono **5** (`N_NODES=5`): i primi 4
-> (1,3,299,300) sono richiedenti netti, il **5° = Customer 6 è un donatore** netto nella
-> finestra invernale → c'è surplus reale e le negoziazioni P2P si attivano (analisi in
+> **Dati (aggiornato 2026-06-24).** I nodi embeddati sono **5** (`N_NODES=5`): mix estivo
+> PV-ricco `[157,75,24,300,3]` (finestra 2012-01) con **3 donatori** (157,75,24) e 2 richiedenti
+> (300,3) → PV ≈164% del consumo, surplus reale, negoziazioni P2P attive (analisi in
 > `docs/scelta_nodi_dataset.md`). La demo di scambio è quindi viva anche su hardware
-> (telemetria, registrazione, LED, CoAP, **scambio P2P**). Opzionale: una finestra estiva
-> per avere più donatori.
+> (telemetria, registrazione, LED, CoAP, **scambio P2P**).
 
 ---
 
@@ -322,7 +321,7 @@ Sequenza di boot attesa (Fase 3.9, boot riordinato):
 avvio: node_id(hw)=.... in attesa di id dalla cloud
 rete pronta: chiedo l'id alla cloud (coap://[fd00::1]:5683)
 CoAP register: POST coap://[fd00::1]:5683/registry  {"node":..,"type":"prosumer",...}
-id assegnato dalla cloud: node=K -> idx=.. (N_NODES=4, N_SLOTS=672)
+id assegnato dalla cloud: node=K -> idx=.. (N_NODES=5, N_SLOTS=672)
 MQTT: connesso al broker
 MQTT: subscribe community/K/status
 MQTT pub community/K/telemetry -> {...,"cls":"...","seq":N}

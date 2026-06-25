@@ -66,7 +66,7 @@ consumo, una cloud che aggrega e attua.
 
 ## 2. L'idea in una frase + architettura a 3 piani
 
-**In una frase:** 3–4 nodi *prosumer* simulati in Cooja prevedono **a bordo** (ML) il proprio
+**In una frase:** 5 nodi *prosumer* simulati in Cooja (esame: 5 dongle nRF52840 + 1 border router) prevedono **a bordo** (ML) il proprio
 surplus/deficit, **pubblicano telemetria via MQTT**, **negoziano energia coi vicini via CoAP**; una
 **Cloud App Java** salva tutto in **MySQL**, fa il **matching** surplus↔deficit (control loop),
 espone una **CLI** e alimenta **Grafana**. Due scenari di stress con due meccanismi adattivi chiudono
@@ -203,11 +203,14 @@ ricorrere alla rete, giallo se si è usato l'accumulo).
 su 3 anni. Tre categorie: **GC** (general consumption), **CL** (controlled load), **GG** (gross
 generation = produzione PV). `net_load = GC + CL − GG`. Licenza **CC BY 3.0 AU** (da citare).
 
-Noi selezioniamo **4 utenze** (Customer **1, 3, 299, 300**, le più complete) come i 4 nodi. La pipeline
+Noi selezioniamo **5 utenze** (Customer **157, 75, 24, 300, 3**) come i 5 nodi: un **mix ricco di PV**
+in finestra **estiva** (2012-01) con **3 donatori** netti (157 = PV 384% del consumo, 75 = 162%, 24 = 161%)
++ **2 richiedenti** (300, 3) → PV ≈ **164%** del consumo della comunità, così la negoziazione P2P e il
+closed-loop hanno surplus reale da scambiare. La pipeline
 `data/prepare.py` pulisce i CSV e produce **due** artefatti: `nodes.parquet` (per il training ML) e
 `node_data.h` (gli array C **embeddati** nel firmware). Trappole gestite: header preceduto da un banner,
 colonne per nome, timestamp da `data`+posizione dell'intervallo (no "bug della mezzanotte"), e il fix
-memoria (filtrare i 4 nodi **prima** del `melt`, altrimenti ~39M righe → OOM).
+memoria (filtrare i 5 nodi **prima** del `melt`, altrimenti ~39M righe → OOM).
 
 ---
 
@@ -247,7 +250,7 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 > **M3 🟡 quasi completa** (restano il **bottone** e i **test runtime** in Cooja).
 
 - **1.1–1.2 — Dati pronti.** `prepare.py` produce `nodes.parquet` (263.040 righe) e `node_data.h`
-  (5 nodi × 672 slot = 2 settimane; il 5° = Customer 6 è un donatore). *Teoria:* preparazione dati +
+  (5 nodi × 672 slot = 2 settimane; donatori netti = Customer 157/75/24, richiedenti = 300/3). *Teoria:* preparazione dati +
   "embedding" della serie nel firmware per una simulazione autocontenuta. *Fix:* selezione nodi prima del
   melt → niente OOM.
 - **1.3 — Nodo minimo.** `prosumer.c`: legge `node_data.h`, su `etimer` avanza di slot, calcola `net`
@@ -305,7 +308,7 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
 - **3.1 — Matching greedy** ✅ (test). `control/ControlLogic.match()` (puro): partiziona donatori/
   richiedenti, ordina per surplus/deficit, alloca `min(S,D)` **multi-donatore** finché copre; il deficit
   residuo resta alla rete. Value object `model/NodeState` e `model/Allocation`. *Teoria:* control logic
-  = decisione su misura; greedy sufficiente con 3–4 nodi (niente ottimizzazione). Dettaglio in §10.7.
+  = decisione su misura; greedy sufficiente con pochi nodi (5) (niente ottimizzazione). Dettaglio in §10.7.
 - **3.2 — Policy commutabile** ✅ (test). `control/Policy` (`FAIRNESS|RECIPROCITY|SOC`): cambia l'ordine
   dei richiedenti (FAIRNESS=deficit maggiore, SOC=batteria più scarica) → stesso input, allocazione
   diversa (è il requisito "input utente" che la CLI di 3.5 azionerà). `NodeState` += `soc`.
@@ -323,10 +326,10 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
   Cooja da spuntare). **(2.3)** `negotiate_process` ora itera la *neighbor table* IPv6/RPL e ricostruisce
   l'indirizzo globale del vicino (prefisso /64 locale + IID, `peer_global_from_nbr`) → **portabile nRF52840**,
   niente più IID Cooja hardcoded. **(3.6)** `ml/train.ipynb` (Colab) + `ml/export_model.py` addestrano un
-  albero `max_depth=6` (feature `lag1/lag48/roll6/hour`, split temporale) → `model.h`; `prosumer.c` mette in
+  albero `max_depth=4` (feature `lag1/lag48/roll6/hour`, split temporale) → `model.h`; `prosumer.c` mette in
   telemetria `cls = ml_class_next()` **e usa la previsione per decidere** (se `g_pred_cls == ML_DEFICIT`
   innesca la negoziazione anticipata, non più il dato misurato). Parità Python↔C **0/262800**, feature di bordo
-  **0 mismatch su 3360 slot**; albero 0.843 vs baseline 0.825. **(3.5)** `cli/Cli.java` (picocli):
+  **0 mismatch su 3360 slot**; albero 0.855 vs baseline 0.851. **(3.5)** `cli/Cli.java` (picocli):
   `set-policy`/`set-price`/`status` su stdin nel processo cloud, effetto live. Guida runtime:
   `docs/guida_test_2.3_3.5_3.6.md`.
 
@@ -409,15 +412,16 @@ Il `POST /registry` non porta più un `node` significativo in *richiesta* (la cl
 IID); l'id torna nella **risposta**. La registrazione MQTT su `community/registry` resta come
 **secondo canale** (requisito "entrambi i protocolli"), ora con l'id assegnato.
 
-### Dati: la finestra e i donatori (risolto col 5° nodo)
-Scegliendo le serie era emerso che i primi 4 Customer (1,3,299,300) sono **tutti richiedenti
-netti**, e la finestra embeddata (2010-07-01→14) è **inverno australiano** → PV bassissimo →
-quasi tutti in deficit *per struttura*. **Risolto** aggiungendo **Customer 6 come 5° nodo**
-(`N_NODES=5`): è il donatore netto invernale **più realistico** (consuma ~27 / genera ~50 kWh in
-14 gg, non una casa vuota) → ora c'è surplus reale e gli scambi si attivano (123→174 slot,
-44→71 kWh sulla finestra). `node_data.h` è stato **rigenerato** (i 4 nodi originari restano
-byte-identici). Resta **opzionale** spostare la finestra all'estate per avere più donatori.
-Analisi e confronto candidati: `docs/scelta_nodi_dataset.md`.
+### Dati: la finestra e i donatori (risolto col dataset estivo PV-ricco)
+Scegliendo le serie era emerso che una finestra **invernale** (inverno australiano) con utenze poco
+produttive lasciava il PV a una frazione minima del consumo → quasi tutti i nodi in deficit *per
+struttura*, niente surplus da scambiare. **Risolto** passando a un **mix ricco di PV in finestra
+estiva**: Customer **157, 75, 24, 300, 3** (`PINNED_CUSTOMERS`) su `--start 2012-01-05` (finestra
+2012-01-05→01-18) → **3 donatori** netti (157 = PV 384% del consumo, 75 = 162%, 24 = 161%) + **2
+richiedenti** (300, 3), PV ≈ **164%** del consumo della comunità → surplus reale, P2P e closed-loop si
+attivano. `node_data.h` è stato **rigenerato e ricommittato** (`N_NODES=5`, finestra estiva).
+*(Storico: un fix intermedio aggiungeva Customer 6 come donatore alla vecchia finestra invernale
+2010-07; poi superato dal mix estivo.)* Analisi e confronto candidati: `docs/scelta_nodi_dataset.md`.
 
 ---
 
@@ -545,8 +549,9 @@ negoziazione anticipata, §9.1/§10.6).
   autonomo (cloud silente, non in override), sveglia `negotiate_process` **in anticipo**. È la
   **decisione presa sul nodo che governa una funzione del caso d'uso** (requisito di bando). Parità
   Python↔C e indicizzazione delle feature verificate: **0 mismatch** su 262.800 campioni + 3.360 slot
-  embeddati (5 nodi×672); simulazione su `node_data.h`: i 4 consumatori prevedono deficit nel 63–92% degli
-  slot, il donatore Customer 6 nello 0% → comportamento coerente (vedi `docs/guida_test_2.3_3.5_3.6.md`).
+  embeddati (5 nodi×672); simulazione su `node_data.h`: i nodi richiedenti (300, 3) prevedono deficit nella
+  maggior parte degli slot, i donatori (157/75/24) molto di rado → comportamento coerente e differenziato
+  per nodo (vedi `docs/guida_test_2.3_3.5_3.6.md`).
 
 ### 9.3 API per le risorse CoAP (lo stato del nodo)
 Sono le funzioni che le risorse in `resources/` chiamano via `prosumer-app.h` (lo stato vive qui, le
@@ -880,8 +885,8 @@ Script CLI riproducibile (`python3 ml/export_model.py --csv … --out-h ml/model
   e il `target`; concatena e fa `dropna` (le prime 48 righe per nodo). Il groupby evita che i lag
   "sconfinino" da un nodo all'altro.
 - **`temporal_split(feat, split)`** — taglia in train/test sulla data (`< split` / `>= split`).
-- **`train_tree(tr, max_depth=6, seed=42)`** — `DecisionTreeClassifier(max_depth=6, class_weight='balanced')`.
-  `balanced` perché le classi sono sbilanciate (il deficit domina); `max_depth=6` = albero **interpretabile
+- **`train_tree(tr, max_depth=4, seed=42)`** — `DecisionTreeClassifier(max_depth=4, class_weight='balanced')`.
+  `balanced` perché le classi sono sbilanciate (il deficit domina); `max_depth=4` = albero **interpretabile
   e portabile**.
 - **`baseline_lag48(df)`** — baseline naïve: la classe di `lag48` (persistenza giornaliera) → la soglia che
   l'albero deve battere.
@@ -929,7 +934,7 @@ Si compila `model.h` in un piccolo harness C, gli si danno le feature e si confr
 predizioni con `clf.predict()` di scikit-learn: **0 disallineamenti su 262.800 campioni** (tutte le righe
 feature dei 5 nodi) + **0 su 3.360 slot embeddati** (5 nodi × 672, calcolando le feature come fa
 `prosumer.c`). Quindi l'albero "a bordo" decide **esattamente** come quello addestrato in Python — la
-conversione non introduce deriva. (Accuratezza test: **0.843**, baseline lag48 0.825.)
+conversione non introduce deriva. (Accuratezza test: **0.855**, baseline lag48 0.851.)
 
 ---
 
@@ -1052,7 +1057,7 @@ Tutte le risorse usano il modulo `coap-engine` di Contiki-NG e leggono/scrivono 
 
 **La modifica.** `PINNED_CUSTOMERS=[157,75,24,300,3]` — un **mix ricco di PV**: 3 donatori net-positivi a gennaio (157=PV 384% del consumo, 75=162%, 24=161%) + 2 richiedenti (300≈37%, 3≈41%). Nuovo argomento **`--start YYYY-MM-DD`** (default `DEFAULT_START="2012-01-05"`, **estate**) che filtra la finestra: in `export_header`, `window = common[common>=start][:n_slots]` (con `--start ''` si torna all'inizio dell'asse comune). Risultato: PV ≈ **164%** del consumo → batterie che si riempiono, surplus reale da scambiare.
 
-**Il finding sullo scaglionamento.** Con i nodi **sincroni** (tutti allo stesso slot) il verde resta basso (~5%) perché hanno surplus e deficit *negli stessi istanti* → niente da scambiare, serve la batteria. Ma sui dongle reali i nodi si accendono **uno alla volta** (lo si fa già per evitare la congestione al join): ognuno parte a un punto diverso della propria serie di 14 giorni → i cicli giorno/notte si **desincronizzano** → quando un nodo è a "mezzogiorno" (surplus) un altro è a "notte" (deficit) → **scambio P2P reale**: misurato verde **40-45%** e grid **10-15%** (contro 5%/49% in lockstep). Quindi sull'hardware il verde è dominante. *(`node_data.h` è stato rigenerato e ricommittato; `model.h` resta da ri-addestrare sul nuovo dataset — l'albero è generico ma allenato sui vecchi Customer.)*
+**Il finding sullo scaglionamento.** Con i nodi **sincroni** (tutti allo stesso slot) il verde resta basso (~5%) perché hanno surplus e deficit *negli stessi istanti* → niente da scambiare, serve la batteria. Ma sui dongle reali i nodi si accendono **uno alla volta** (lo si fa già per evitare la congestione al join): ognuno parte a un punto diverso della propria serie di 14 giorni → i cicli giorno/notte si **desincronizzano** → quando un nodo è a "mezzogiorno" (surplus) un altro è a "notte" (deficit) → **scambio P2P reale**: misurato verde **40-45%** e grid **10-15%** (contro 5%/49% in lockstep). Quindi sull'hardware il verde è dominante. *(`node_data.h` è stato rigenerato e ricommittato; `model.h` è stato **ri-addestrato** sul nuovo dataset (`max_depth=4`, acc 0.855 vs baseline 0.851, parità Python↔C 0/262800 verificata).)*
 
 ### 14.6 Mappa rapida: cosa è cambiato dove
 

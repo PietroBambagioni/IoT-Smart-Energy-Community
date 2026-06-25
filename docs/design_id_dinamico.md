@@ -116,7 +116,13 @@ riavviarsi, perde la mappa `id→indirizzo` (per il `PUT /source`). → quando i
 silenzio dalla cloud (`RE_REGISTER_SLOTS`), **ri-registra** (refresh dell'indirizzo,
 stesso id).
 
-## 6. Dati: le 8 serie e la finestra (DECISIONE APERTA)
+## 6. Dati: le 8 serie e la finestra (storico — DECISIONE CHIUSA)
+
+> ✅ **Risolto e superato (2026-06-24):** adottato il **mix estivo PV-ricco**
+> `PINNED_CUSTOMERS=[157,75,24,300,3]` (finestra 2012-01-05→01-18), `N_NODES=5` con **3 donatori**
+> netti → PV ≈164% del consumo, `node_data.h` **rigenerato e ricommittato**. La sezione sotto
+> (Customer 6 in finestra invernale, finestra "aperta") è **storica**, conservata per tracciabilità;
+> lo stato attuale è in **`docs/scelta_nodi_dataset.md`**.
 
 Scoperte dallo scan del dataset (`data/raw/Solar home 2010-2011.csv`, finestra embeddata
 2010-07-01→14):
@@ -184,7 +190,7 @@ compat/debug); l'id assegnato torna nella **risposta**.
 **ControlLogic / Grafana / `measurements`:** invariati (gli id restano 1..N).
 
 ## 8. Cosa resta aperto
-- **Finestra dati** (inverno vs estate) → poi rigenerare `node_data.h` con le 8 serie scelte.
+- ~~**Finestra dati** (inverno vs estate)~~ ✅ **chiuso (2026-06-24)**: adottato il mix estivo PV-ricco `[157,75,24,300,3]`, `node_data.h` rigenerato (vedi `docs/scelta_nodi_dataset.md`).
 - **Persistenza allocatore** (opzionale, solo per demo con dongle etichettati).
 - **LED "non registrato"** (opzionale, polish demo).
 - **Test runtime** in Cooja a ≥2 nodi: assegnazione id, niente flapping, `devices` popolata,

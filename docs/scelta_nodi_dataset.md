@@ -33,9 +33,12 @@ volta** (lo si fa già per evitare la congestione al join RPL/MQTT) → ognuno p
 diverso della propria serie di 14 giorni → i cicli giorno/notte si **desincronizzano** →
 **scambio P2P reale**: misurato **verde 40-45%, grid 10-15%** (contro 5%/49% in lockstep).
 
-> **Residuo:** `model.h` (ML a bordo) va **ri-addestrato** sul nuovo dataset
+> **Fatto (2026-06-25):** `model.h` **ri-addestrato** sul nuovo dataset estivo
 > (`python ml/export_model.py --csv data/processed/nodes.csv --out-h ml/model.h --also firmware/prosumer/model.h`):
-> l'albero attuale è generico su `lag1/lag48/roll6/hour` ma allenato sui vecchi Customer.
+> albero `max_depth=4`, accuratezza **0.855** vs baseline lag48 **0.851**, parità Python↔C
+> **0/262800** e on-node **0/3360** verificate. *Nota:* la baseline lag48 è molto forte (i 3 donatori
+> PV sono periodici); a `max_depth=6` l'albero finiva **sotto** la baseline e perdeva la parità esatta
+> → `depth=4` è l'ottimo (batte la baseline e mantiene 0 mismatch).
 
 ---
 

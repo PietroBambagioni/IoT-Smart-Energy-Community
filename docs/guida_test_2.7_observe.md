@@ -24,21 +24,21 @@ e `prosumer.c` chiama `res_surplus.trigger()` a ogni slot solo se il surplus sup
 Nessuna modifica al codice: si compila e si osserva.
 
 ### Perché i dati "si ripetono" con 6 nodi (importante)
-`node_data.h` contiene **N_NODES = 4** serie reali (Customer 1, 3, 299, 300). `prosumer.c`
-mappa l'id con `idx = (node_id - 1) % N_NODES`, quindi con 6 nodi gli ultimi due **riusano** i
-dati dei primi due:
+`node_data.h` contiene **N_NODES = 5** serie reali (Customer 157, 75, 24, 300, 3). `prosumer.c`
+mappa l'id con `idx = (node_id - 1) % N_NODES`, quindi con 6 nodi l'ultimo **riusa** i
+dati del primo:
 
 | Mote ID | `idx` | Dati (Customer) | Topic MQTT |
 |---|---|---|---|
-| 1 | 0 | Customer 1   | `community/1/telemetry` |
-| 2 | 1 | Customer 3   | `community/2/telemetry` |
-| 3 | 2 | Customer 299 | `community/3/telemetry` |
+| 1 | 0 | Customer 157 | `community/1/telemetry` |
+| 2 | 1 | Customer 75  | `community/2/telemetry` |
+| 3 | 2 | Customer 24  | `community/3/telemetry` |
 | 4 | 3 | Customer 300 | `community/4/telemetry` |
-| 5 | 0 | Customer 1 (= nodo 1) | `community/5/telemetry` |
-| 6 | 1 | Customer 3 (= nodo 2) | `community/6/telemetry` |
+| 5 | 4 | Customer 3   | `community/5/telemetry` |
+| 6 | 0 | Customer 157 (= nodo 1) | `community/6/telemetry` |
 
 È voluto e va bene per il test di Observe (a noi serve un surplus che **vari nel tempo**, non
-6 serie distinte). I nodi 1 e 5 (e 2 e 6) mostreranno lo stesso surplus: utile come controllo.
+6 serie distinte). I nodi 1 e 6 mostreranno lo stesso surplus: utile come controllo.
 
 ### Indirizzi IPv6 dei nodi
 Con i prosumer creati **in ordine** (Mote ID 1…6) e il border router **per ultimo** (ID 7),
@@ -115,7 +115,7 @@ Le volte successive: **File → Open simulation → community-6nodes.csc** (Cooj
 firmware e ricrea scena + Serial Socket).
 
 > **Cosa vedere nei log dei mote (finestra "Mote output"):** per ognuno
-> `avvio: node_id=K -> idx=.. node=K (N_NODES=4, N_SLOTS=672)`, poi la connessione MQTT e
+> `avvio: node_id=K -> idx=.. node=K (N_NODES=5, N_SLOTS=672)`, poi la connessione MQTT e
 > a regime righe `MQTT pub community/K/telemetry -> {...}` e
 > `CoAP /surplus: notify observers (surplus=<Wh> Wh)`.
 
