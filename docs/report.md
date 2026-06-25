@@ -142,5 +142,6 @@ Il progetto realizza una comunità energetica P2P completa che soddisfa i requis
 ## Riferimenti
 
 1. **Ausgrid — Solar home electricity data.** Dataset di generazione fotovoltaica e consumo a intervalli di 30 minuti di abitazioni con impianto solare. Licenza **CC BY 3.0 AU**. <https://www.ausgrid.com.au/Industry/Our-Research/Data-to-share/Solar-home-electricity-data>
+Dopo l'aggiornamento del loro sito il dataset è trovabile pubblicamnete nella repo git hub <https://github.com/pierre-haessig/ausgrid-solar-data>
 2. **Notebook Colab di training:** `ml/train.ipynb` (incluso nella consegna, con riferimento al dataset).
 <!-- Aggiungere eventuale letteratura scientifica sul caso d'uso (comunità energetiche / DSM) citata nel testo. -->
