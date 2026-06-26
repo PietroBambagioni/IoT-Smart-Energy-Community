@@ -168,16 +168,14 @@ public final class MetricsCollector {
                 }
             }
 
-            // PDR = ricevuti / ATTESI sul rate comandato. Diverso dal "ricevuti/inviati"
-            // basato sui seq: quello resta ~1 perché TCP non perde ciò che spedisce e il
-            // nodo si auto-strozza (telemetria rimandata) invece di perdere in volo. Qui
-            // gli "attesi" = nodi_attivi × finestra/slot, così sia il throttling sia il
-            // downtime contano come perdita → il PDR scende davvero sotto congestione.
-            // Floor a 500 ms = cadenza minima reale del nodo (tick macchina a stati):
-            // sotto, conteggeremmo perdita fittizia. NaN (=> NULL/gap) se nessun attivo.
-            int slotMs = Math.max(run.commandedSlotMs(), 500);
-            double expected = active * (windowSeconds * 1000.0 / slotMs);
-            double pdr = expected > 0 ? Math.min(1.0, totalRecv / expected) : Double.NaN;
+            // PDR = consegna REALE (seq-based): ricevuti / (ricevuti + persi dai gap di seq).
+            // seq avanza solo sugli slot VOLUTI (non quelli soppressi dal filter) → i buchi
+            // sono perdita vera sul canale. NON penalizza send-on-delta/throttle (quelli si
+            // leggono su msg_rate, "numero di messaggi"). Il trigger di saturazione (sotto)
+            // reagisce così alla congestione reale, non al fatto che il nodo ha rallentato da
+            // solo. NaN (=> NULL/gap in Grafana) se nessun messaggio nella finestra.
+            long totalSent = totalRecv + totalLost;
+            double pdr = totalSent > 0 ? (double) totalRecv / totalSent : Double.NaN;
             double msgRate = (double) totalRecv / windowSeconds;
             // Byte medi per telemetria ricevuta: cala col payload compatto (adattivo #2).
             double avgBytes = totalRecv > 0 ? (double) totalBytes / totalRecv : Double.NaN;

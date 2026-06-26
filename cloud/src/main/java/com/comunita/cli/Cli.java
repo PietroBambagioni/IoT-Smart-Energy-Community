@@ -42,7 +42,7 @@ import java.util.Locale;
  * terminale, senza che la riga venga sommersa dai log.
  */
 @Command(name = "comunita", subcommands = {Cli.SetPolicy.class, Cli.SetSlot.class,
-        Cli.SetScenario.class, Cli.SetAdaptive.class, Cli.Status.class, Cli.Neighbors.class})
+        Cli.SetAdaptive.class, Cli.Status.class, Cli.Neighbors.class})
 public final class Cli {
 
     final ControlLogic logic;
@@ -96,8 +96,8 @@ public final class Cli {
 
     private static void printHelp() {
         System.err.println("CLI comandi: set-policy <fairness|soc|reciprocity> | "
-                + "set-slot <ms> | set-scenario <baseline|congestion|failure> | "
-                + "set-adaptive <rate|filter|all> <on|off> | status | neighbors <id> | help | quit");
+                + "set-slot <ms> | set-adaptive <rate|filter|all> <on|off> | "
+                + "status | neighbors <id> | help | quit");
     }
 
     /* ------------------------------------------------------------------ */
@@ -142,28 +142,6 @@ public final class Cli {
                 System.err.println("slot -> " + slotMs + " ms (broadcast community/slot)");
             } catch (Exception e) {
                 System.err.println("publish slot fallito: " + e.getMessage());
-            }
-        }
-    }
-
-    /* ------------------------------------------------------------------ */
-    @Command(name = "set-scenario",
-             description = "Etichetta i campioni metrics (Fase 4): baseline | congestion | failure.")
-    static final class SetScenario implements Runnable {
-        @ParentCommand
-        Cli parent;
-        @Parameters(index = "0", paramLabel = "<baseline|congestion|failure>")
-        String scenario;
-
-        @Override
-        public void run() {
-            try {
-                RunState.Scenario s = RunState.Scenario.valueOf(scenario.toUpperCase(Locale.ROOT));
-                parent.run.setScenario(s);
-                System.err.println("scenario -> " + s);
-            } catch (IllegalArgumentException e) {
-                System.err.println("scenario non valido: '" + scenario
-                        + "' (usa baseline | congestion | failure)");
             }
         }
     }
@@ -218,8 +196,8 @@ public final class Cli {
 
         @Override
         public void run() {
-            System.err.printf("policy: %s | scenario: %s | adaptive(rate=%b,filter=%b) | slot=%dms%n",
-                    parent.logic.policy(), parent.run.scenario(),
+            System.err.printf("policy: %s | adaptive(rate=%b,filter=%b) | slot=%dms%n",
+                    parent.logic.policy(),
                     parent.run.adaptiveRate(), parent.run.adaptiveFilter(),
                     parent.run.commandedSlotMs());
             try {

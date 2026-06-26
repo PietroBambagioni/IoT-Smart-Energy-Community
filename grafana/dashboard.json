@@ -45,38 +45,7 @@
   "stress"
  ],
  "templating": {
-  "list": [
-   {
-    "name": "scenario",
-    "label": "Scenario",
-    "type": "custom",
-    "query": "baseline,congestion,failure",
-    "current": {
-     "selected": true,
-     "text": "congestion",
-     "value": "congestion"
-    },
-    "options": [
-     {
-      "selected": false,
-      "text": "baseline",
-      "value": "baseline"
-     },
-     {
-      "selected": true,
-      "text": "congestion",
-      "value": "congestion"
-     },
-     {
-      "selected": false,
-      "text": "failure",
-      "value": "failure"
-     }
-    ],
-    "includeAll": false,
-    "multi": false
-   }
-  ]
+  "list": []
  },
  "time": {
   "from": "now-15m",
@@ -86,7 +55,7 @@
  "timezone": "browser",
  "title": "Comunita P2P - Demo completa",
  "uid": "comunita-demo",
- "version": 1,
+ "version": 2,
  "panels": [
   {
    "id": 1,
@@ -186,8 +155,8 @@
   },
   {
    "id": 3,
-   "title": "PDR - $scenario (per meccanismo adattivo)",
-   "description": "Packet Delivery Ratio = ricevuti / attesi sul rate comandato. Una linea per modalita: 'nessun adattamento' (baseline, slot 2000 ms o congestione non gestita), 'solo frame-rate' (adattivo #1: lo slot viene riportato al default), 'solo CON->NON' (adattivo #2: la negoziazione CoAP passa da Confirmable a Non-confirmable), 'rate + CON->NON' (entrambi). Confronta baseline vs congestione e l'efficacia separata dei due meccanismi.",
+   "title": "PDR (consegna reale, per meccanismo adattivo)",
+   "description": "PDR seq-based = ricevuti / (ricevuti + persi dai gap di seq) = consegna reale del canale. NON penalizza la soppressione del filter (quella si legge su Messaggi/s). Una linea per modalita: 'nessun adattamento', 'solo frame-rate' (adattivo #1: lo slot viene riportato al default), 'solo filter' (adattivo #2: telemetria filtrata/aggregata + sweep P2P autonomo spento), 'rate + filter' (entrambi). Sotto congestione il PDR scende per perdita reale; gli adattivi lo fanno risalire alleggerendo il canale.",
    "type": "timeseries",
    "datasource": {
     "type": "mysql",
@@ -230,14 +199,14 @@
      "format": "time_series",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT ts AS \"time\", pdr AS \"value\", CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate + CON->NON' WHEN adaptive_rate THEN 'solo frame-rate' WHEN adaptive_coap THEN 'solo CON->NON' ELSE 'nessun adattamento' END AS \"metric\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' ORDER BY ts"
+     "rawSql": "SELECT ts AS \"time\", pdr AS \"value\", CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate + filter' WHEN adaptive_rate THEN 'solo frame-rate' WHEN adaptive_coap THEN 'solo filter' ELSE 'nessun adattamento' END AS \"metric\" FROM metrics WHERE $__timeFilter(ts) ORDER BY ts"
     }
    ]
   },
   {
    "id": 4,
-   "title": "Latenza CoAP (ms) - $scenario (per meccanismo adattivo)",
-   "description": "RTT medio dei CoAP CON misurato lato cloud (System.nanoTime attorno alla richiesta Californium). Una linea per modalita adattiva. Sotto congestione la latenza sale; l'adattivo #1 (frame-rate) la abbassa riducendo il carico, l'adattivo #2 (CON->NON) la abbatte eliminando ritrasmissioni/ACK.",
+   "title": "Latenza CoAP (ms) (per meccanismo adattivo)",
+   "description": "RTT medio dei CoAP CON misurato lato cloud (System.nanoTime attorno alla richiesta Californium). Una linea per modalita adattiva. Sotto congestione la latenza sale; l'adattivo #1 (frame-rate) la abbassa riducendo il carico, l'adattivo #2 (filter) la abbassa riducendo la telemetria e spegnendo lo sweep P2P autonomo (meno traffico sul canale).",
    "type": "timeseries",
    "datasource": {
     "type": "mysql",
@@ -279,14 +248,14 @@
      "format": "time_series",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT ts AS \"time\", latency_ms AS \"value\", CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate + CON->NON' WHEN adaptive_rate THEN 'solo frame-rate' WHEN adaptive_coap THEN 'solo CON->NON' ELSE 'nessun adattamento' END AS \"metric\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' ORDER BY ts"
+     "rawSql": "SELECT ts AS \"time\", latency_ms AS \"value\", CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate + filter' WHEN adaptive_rate THEN 'solo frame-rate' WHEN adaptive_coap THEN 'solo filter' ELSE 'nessun adattamento' END AS \"metric\" FROM metrics WHERE $__timeFilter(ts) ORDER BY ts"
     }
    ]
   },
   {
    "id": 5,
-   "title": "Messaggi/s ricevuti dal cloud - $scenario (per meccanismo adattivo)",
-   "description": "Throughput di telemetria accettata dal cloud (msg/s nella finestra). E' la grandezza che si gonfia nello scenario congestione: a slot 2000 ms (baseline) e' stabile, sotto burst sale. L'adattivo #1 (frame-rate) lo riporta verso il valore di baseline ripristinando lo slot; il #2 (CON->NON) agisce sul traffico di negoziazione CoAP, non sulla telemetria.",
+   "title": "Messaggi/s ricevuti dal cloud (per meccanismo adattivo)",
+   "description": "Throughput di telemetria accettata dal cloud (msg/s nella finestra). Sale sotto congestione. L'adattivo #1 (frame-rate) lo riporta verso il valore di baseline ripristinando lo slot; l'adattivo #2 (filter) lo riduce direttamente con il send-on-delta (sopprime gli slot ridondanti = meno messaggi).",
    "type": "timeseries",
    "datasource": {
     "type": "mysql",
@@ -328,14 +297,14 @@
      "format": "time_series",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT ts AS \"time\", msg_rate AS \"value\", CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate + CON->NON' WHEN adaptive_rate THEN 'solo frame-rate' WHEN adaptive_coap THEN 'solo CON->NON' ELSE 'nessun adattamento' END AS \"metric\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' ORDER BY ts"
+     "rawSql": "SELECT ts AS \"time\", msg_rate AS \"value\", CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate + filter' WHEN adaptive_rate THEN 'solo frame-rate' WHEN adaptive_coap THEN 'solo filter' ELSE 'nessun adattamento' END AS \"metric\" FROM metrics WHERE $__timeFilter(ts) ORDER BY ts"
     }
    ]
   },
   {
    "id": 6,
-   "title": "Byte medi/telemetria - $scenario (adattivo #2 filtering, con/senza)",
-   "description": "Attivita di scambio energia peer-to-peer via CoAP, per finestra. 'msg negoziazione' (neg_tx) = numero di richieste CoAP di negoziazione inviate dai nodi (GET /surplus + POST /allocate); 'allocazioni ok' (neg_ok) = scambi andati a buon fine. Lo scarto tra le due linee = negoziazioni non concluse. NON misura direttamente l'adattivo #2: l'effetto del passaggio CON->NON si legge sui pannelli Latenza e Messaggi/s (serie 'solo CON->NON'); qui si vede che, anche degradando l'affidabilita per alleggerire la rete, le allocazioni continuano a chiudersi.",
+   "title": "Byte medi/telemetria (adattivo #2 filter, con/senza)",
+   "description": "Byte medi per messaggio di telemetria, per finestra. L'adattivo #2 (filter) invia un payload compatto (omette ts/soc/cls/day, gen/cons aggregati) -> la serie 'con adattamento' scende sotto 'senza adattamento'. E' la misura diretta del risparmio di banda del filtering a bordo.",
    "type": "timeseries",
    "datasource": {
     "type": "mysql",
@@ -377,7 +346,7 @@
      "format": "time_series",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT ts AS \"time\", avg_bytes AS \"con adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 1 ORDER BY ts"
+     "rawSql": "SELECT ts AS \"time\", avg_bytes AS \"con adattamento\" FROM metrics WHERE $__timeFilter(ts) AND adaptive = 1 ORDER BY ts"
     },
     {
      "refId": "B",
@@ -388,7 +357,7 @@
      "format": "time_series",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT ts AS \"time\", avg_bytes AS \"senza adattamento\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' AND adaptive = 0 ORDER BY ts"
+     "rawSql": "SELECT ts AS \"time\", avg_bytes AS \"senza adattamento\" FROM metrics WHERE $__timeFilter(ts) AND adaptive = 0 ORDER BY ts"
     }
    ]
   },
@@ -443,7 +412,7 @@
   },
   {
    "id": 8,
-   "title": "Self-consumption vs import rete (kWh) - $scenario",
+   "title": "Self-consumption vs import rete (kWh)",
    "type": "timeseries",
    "datasource": {
     "type": "mysql",
@@ -485,13 +454,13 @@
      "format": "time_series",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT ts AS \"time\", self_cons AS \"self-consumption\", grid_import AS \"import rete\" FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' ORDER BY ts"
+     "rawSql": "SELECT ts AS \"time\", self_cons AS \"self-consumption\", grid_import AS \"import rete\" FROM metrics WHERE $__timeFilter(ts) ORDER BY ts"
     }
    ]
   },
   {
    "id": 9,
-   "title": "Riepilogo per modalita adattamento - $scenario (media finestra)",
+   "title": "Riepilogo per modalita adattamento (media finestra)",
    "type": "table",
    "datasource": {
     "type": "mysql",
@@ -520,7 +489,7 @@
      "format": "table",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate+filter' WHEN adaptive_rate THEN 'solo rate' WHEN adaptive_coap THEN 'solo filter' ELSE 'nessuno' END AS modalita, ROUND(AVG(pdr),3) AS PDR, ROUND(AVG(msg_rate),2) AS `msg/s`, ROUND(AVG(latency_ms),1) AS `latenza ms`, ROUND(AVG(avg_bytes),0) AS `byte/msg`, SUM(neg_tx) AS neg_tx, SUM(neg_ok) AS neg_ok FROM metrics WHERE $__timeFilter(ts) AND scenario = '$scenario' GROUP BY adaptive_rate, adaptive_coap ORDER BY adaptive_rate, adaptive_coap"
+     "rawSql": "SELECT CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate+filter' WHEN adaptive_rate THEN 'solo rate' WHEN adaptive_coap THEN 'solo filter' ELSE 'nessuno' END AS modalita, ROUND(AVG(pdr),3) AS PDR, ROUND(AVG(msg_rate),2) AS `msg/s`, ROUND(AVG(latency_ms),1) AS `latenza ms`, ROUND(AVG(avg_bytes),0) AS `byte/msg`, SUM(neg_tx) AS neg_tx, SUM(neg_ok) AS neg_ok FROM metrics WHERE $__timeFilter(ts) GROUP BY adaptive_rate, adaptive_coap ORDER BY adaptive_rate, adaptive_coap"
     }
    ]
   }

@@ -48,10 +48,6 @@ public final class RunState {
         return commandedSlotMs;
     }
 
-    public void setScenario(Scenario s) {
-        this.scenario = s;
-    }
-
     public void setAdaptiveRate(boolean a) {
         this.adaptiveRate = a;
     }

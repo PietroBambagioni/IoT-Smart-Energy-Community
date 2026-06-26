@@ -40,8 +40,8 @@ CREATE TABLE IF NOT EXISTS metrics (
   adaptive_rate BOOLEAN,             -- adattivo #1 (auto-revert data rate) attivo
   adaptive_coap BOOLEAN,             -- adattivo #2 (negoziazione CON->NON) attivo
   latency_ms  FLOAT,                 -- RTT CoAP CON medio nel campione
-  pdr         FLOAT,                 -- packet delivery ratio
-  msg_rate    FLOAT,                 -- messaggi/sec ricevuti
+  pdr         FLOAT,                 -- PDR seq-based: ricevuti/(ricevuti+persi dai gap seq) = consegna reale del canale
+  msg_rate    FLOAT,                 -- messaggi/sec ricevuti (cattura throttle/filter: meno messaggi)
   self_cons   FLOAT,                 -- self-consumption comunità
   grid_import FLOAT,                 -- import dalla rete
   neg_tx      INT,                   -- Fase 4: messaggi CoAP di negoziazione (finestra)
@@ -53,3 +53,5 @@ CREATE TABLE IF NOT EXISTS metrics (
 --   ALTER TABLE metrics ADD COLUMN neg_tx INT, ADD COLUMN neg_ok INT;
 --   ALTER TABLE metrics ADD COLUMN adaptive_rate BOOLEAN, ADD COLUMN adaptive_coap BOOLEAN;
 --   ALTER TABLE metrics ADD COLUMN avg_bytes FLOAT;
+-- (pdr ora = seq-based; la colonna pdr_seq introdotta e poi rimossa: DROP se presente)
+--   ALTER TABLE metrics DROP COLUMN pdr_seq;
