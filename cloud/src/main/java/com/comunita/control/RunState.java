@@ -9,8 +9,9 @@ package com.comunita.control;
  *    → finisce nella colonna metrics.scenario per le query a serie multiple;
  *  - adaptiveRate: meccanismo adattivo #1 — la cloud, su saturazione rilevata,
  *    riporta lo slot di telemetria al default (auto-revert del data rate);
- *  - adaptiveCoap: meccanismo adattivo #2 — sotto saturazione la cloud dice ai
- *    nodi di negoziare in CoAP NON (non-confirmable) invece di CON;
+ *  - adaptiveFilter: meccanismo adattivo #2 — sotto saturazione la cloud dice ai
+ *    nodi di FILTRARE la telemetria a bordo (send-on-delta + payload compatto):
+ *    meno messaggi e meno byte, deciso dal device (community/filter {on});
  *  - commandedSlotMs: l'ultimo slot comandato (da set-slot o dall'auto-revert),
  *    così il meccanismo #1 sa se c'è qualcosa da ripristinare.
  *
@@ -24,8 +25,11 @@ public final class RunState {
     public enum Scenario { BASELINE, CONGESTION, FAILURE }
 
     private volatile Scenario scenario = Scenario.BASELINE;
-    private volatile boolean adaptiveRate = true;
-    private volatile boolean adaptiveCoap = true;
+    // Adattivi OFF all'avvio: il bando vuole misurare prima la baseline "senza
+    // adattamento" e poi accenderli (set-adaptive) per il confronto. Off di default
+    // evita anche che l'auto-revert #1 annulli di nascosto un set-slot manuale.
+    private volatile boolean adaptiveRate = false;
+    private volatile boolean adaptiveFilter = false;
     private volatile int commandedSlotMs = DEFAULT_SLOT_MS;
 
     public Scenario scenario() {
@@ -36,8 +40,8 @@ public final class RunState {
         return adaptiveRate;
     }
 
-    public boolean adaptiveCoap() {
-        return adaptiveCoap;
+    public boolean adaptiveFilter() {
+        return adaptiveFilter;
     }
 
     public int commandedSlotMs() {
@@ -52,8 +56,8 @@ public final class RunState {
         this.adaptiveRate = a;
     }
 
-    public void setAdaptiveCoap(boolean a) {
-        this.adaptiveCoap = a;
+    public void setAdaptiveFilter(boolean a) {
+        this.adaptiveFilter = a;
     }
 
     public void setCommandedSlotMs(int ms) {

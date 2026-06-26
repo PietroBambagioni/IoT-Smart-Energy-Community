@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS metrics (
   id          BIGINT AUTO_INCREMENT PRIMARY KEY,
   ts          DATETIME,
   scenario    VARCHAR(32),           -- baseline / congestion / failure
-  adaptive    BOOLEAN,               -- con/senza adattamento
+  adaptive    BOOLEAN,               -- con/senza adattamento (= rate OR coap, compat)
+  adaptive_rate BOOLEAN,             -- adattivo #1 (auto-revert data rate) attivo
+  adaptive_coap BOOLEAN,             -- adattivo #2 (negoziazione CON->NON) attivo
   latency_ms  FLOAT,                 -- RTT CoAP CON medio nel campione
   pdr         FLOAT,                 -- packet delivery ratio
   msg_rate    FLOAT,                 -- messaggi/sec ricevuti
@@ -44,7 +46,10 @@ CREATE TABLE IF NOT EXISTS metrics (
   grid_import FLOAT,                 -- import dalla rete
   neg_tx      INT,                   -- Fase 4: messaggi CoAP di negoziazione (finestra)
   neg_ok      INT,                   -- Fase 4: allocazioni riuscite (finestra)
+  avg_bytes   FLOAT,                 -- Fase 4 (adattivo #2 filtering): byte medi/telemetria
   INDEX (scenario, adaptive, ts)
 );
--- DB già creato (colonne neg_* aggiunte dopo): applicare una volta
+-- DB già creato (colonne aggiunte dopo): applicare una volta
 --   ALTER TABLE metrics ADD COLUMN neg_tx INT, ADD COLUMN neg_ok INT;
+--   ALTER TABLE metrics ADD COLUMN adaptive_rate BOOLEAN, ADD COLUMN adaptive_coap BOOLEAN;
+--   ALTER TABLE metrics ADD COLUMN avg_bytes FLOAT;

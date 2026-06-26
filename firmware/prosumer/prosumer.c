@@ -69,11 +69,16 @@
 #define SLOT_TOPIC              "community/slot"
 #define SLOT_INTERVAL_MIN       (CLOCK_SECOND / 10)   /* 100 ms: floor anti-0 */
 
-/* Fase 4 (adattivo #2): la cloud, sotto congestione, broadcast su community/coapmode
- * {"non":1} → il nodo usa CoAP NON (non-confirmable) nella negoziazione P2P invece di
- * CON: niente ACK/ritrasmissioni → meno traffico/latenza quando la rete è satura, al
- * prezzo dell'affidabilità. {"non":0} torna a CON. */
-#define COAP_MODE_TOPIC         "community/coapmode"
+/* Fase 4 (adattivo #2 = filtering/aggregation a bordo): la cloud, sotto congestione,
+ * broadcast su community/filter {"on":1} → il nodo FILTRA la telemetria a bordo:
+ * (a) send-on-delta — salta lo slot se il net non è cambiato oltre FILTER_DELTA_WH
+ *     dall'ultimo invio (campione ridondante), con un cap di silenzio per liveness;
+ * (b) payload compatto — quando invia, manda solo {node,net,seq} invece del JSON pieno.
+ * Riduce numero E byte dei messaggi → meno airtime sul canale saturo, deciso dal device.
+ * {"on":0} torna alla telemetria piena ogni slot. Confronto con/senza via set-adaptive. */
+#define FILTER_TOPIC            "community/filter"
+#define FILTER_DELTA_WH         50    /* soglia send-on-delta (== EPS_WH): sotto = redondante */
+#define FILTER_MAX_SILENCE      4     /* slot max senza inviare (liveness < failTimeout cloud) */
 
 /* Soglia in Wh/slot (== epsilon = 0.05 kWh del piano): floor minimo della
  * quantità chiesta nella negoziazione anticipata e soglia delle notifiche
@@ -183,7 +188,8 @@ static unsigned not_ready_slots;       /* slot consecutivi mqtt non pronto → w
 static unsigned idx;        /* indice nei dati: 0..N_NODES-1 */
 static unsigned node_num;   /* id logico assegnato dalla cloud: 1..N (0 = non assegnato) */
 static unsigned slot;       /* slot temporale corrente nei dati */
-static unsigned seq;        /* contatore monotòno per nodo → base del PDR */
+static unsigned seq;        /* avanza su ogni slot VOLUTO (non soppresso dal filtro #2);
+                             * buco = voluto ma non spedito = perdita reale → base del PDR */
 static int last_net_wh;     /* net dell'ultima telemetria (Wh) → /surplus, telemetria */
 static int g_pred_cls;      /* ultima classe prevista dal modello ML (0/1/2) → innesco decisione */
 static bool registered;     /* registrazione MQTT già pubblicata (§4.1, 2.4) */
@@ -208,15 +214,31 @@ static int g_peer_surplus_wh;   /* surplus del vicino interrogato (Wh) */
 static bool g_surplus_valid;    /* la GET /surplus ha avuto risposta */
 static bool negotiating;        /* negoziazione in corso → niente ri-entranza */
 
-/* Fase 4 (adattivo #2 + contatori): modalità CoAP della negoziazione e metriche. */
-static bool g_coap_non;         /* true: negozia in NON (non-confirmable); false: CON */
+/* Fase 4 (adattivo #2 = aggregation/filtering a bordo) + contatori negoziazione. */
+static bool g_filter_on;        /* true: telemetria filtrata (send-on-delta + compatto) */
+static int last_pub_net_wh;     /* net dell'ultima telemetria inviata (per send-on-delta) */
+static unsigned slots_since_pub; /* slot dall'ultimo invio (cap di silenzio del filtro) */
+/* Aggregazione a bordo: gen/cons accumulati a ogni slot (anche quelli soppressi dal
+ * send-on-delta o non spediti); la telemetria invia la SOMMA dalla scorsa pubblicazione
+ * e li azzera → energia conservata lato cloud (self_cons/import) anche con telemetria rada. */
+static float g_gen_acc, g_cons_acc;
 static uint32_t g_neg_tx;       /* contatore: richieste CoAP di negoziazione inviate */
 static uint32_t g_neg_ok;       /* contatore: allocazioni andate a buon fine */
 static bool g_allocate_ok;      /* esito dell'ultima POST /allocate (per g_neg_ok) */
 
 /* Fase 3 — negoziazione guidata dalla cloud (community/<id>/status) + watchdog. */
 static char status_topic[BUFFER_SIZE];   /* community/<id>/status (sottoscritto) */
-static bool subscribed;                  /* sottoscrizione a status già fatta */
+/* Sottoscrizioni ai canali di comando della cloud. Il client MQTT di Contiki-NG
+ * gestisce UNA sola SUBSCRIBE in volo (buffer di uscita singolo): vanno fatte una
+ * alla volta, gated sul SUBACK (non pipelined), altrimenti le successive falliscono
+ * in silenzio. E vanno RIFATTE a ogni (ri)connessione: con la clean session il
+ * broker scarta le sottoscrizioni a ogni disconnessione (watchdog) → sub_index si
+ * azzera su MQTT_EVENT_CONNECTED, così status/slot/coapmode si riprendono sempre. */
+#define N_SUB_TOPICS 3
+#define SUB_RETRY (CLOCK_SECOND * 2)     /* re-invio SUBSCRIBE se manca il SUBACK */
+static uint8_t sub_index;                /* sottoscrizioni confermate da SUBACK (0..3) */
+static bool sub_pending;                 /* SUBSCRIBE inviata, in attesa di SUBACK */
+static struct etimer sub_timer;          /* timeout per ritentare la SUBSCRIBE */
 static char g_target_addr[CONFIG_IP_ADDR_STR_LEN]; /* indirizzo IPv6 di Y (dalla cloud) */
 static bool g_have_target;               /* true: negozia verso g_target_addr; false: autonoma */
 static int g_status_amount_wh;           /* quantità richiesta dalla cloud (Wh) */
@@ -508,6 +530,8 @@ battery_dispatch(void)
 {
   float gen = gen_data[idx][slot];
   float cons = cons_data[idx][slot];
+  g_gen_acc += gen;     /* aggregazione a bordo: somma dalla scorsa pubblicazione */
+  g_cons_acc += cons;
   float raw = cons - gen;
   int raw_wh = (int)(raw * 1000.0f + (raw >= 0.0f ? 0.5f : -0.5f));
 
@@ -542,30 +566,46 @@ battery_dispatch(void)
 static void
 publish_telemetry(void)
 {
-  char s_gen[16], s_cons[16], s_net[16], s_soc[16];
+  char s_net[16], s_gen[16], s_cons[16];
 
-  float gen = gen_data[idx][slot];
-  float cons = cons_data[idx][slot];
+  /* gen/cons = SOMMA aggregata dalla scorsa pubblicazione (battery_dispatch li accumula
+   * a ogni slot). Inviati sempre, anche nel payload compatto, così la cloud ricostruisce
+   * self_cons/import senza perdere energia con la telemetria rada (send-on-delta). */
+  fmt_kwh(s_gen, sizeof(s_gen), g_gen_acc);
+  fmt_kwh(s_cons, sizeof(s_cons), g_cons_acc);
   /* net riportato = residuo dopo batteria (battery_dispatch è già girato in questo
-   * slot): è il net-load realmente presentato a comunità/rete. gen/cons restano grezzi.
+   * slot): è il net-load realmente presentato a comunità/rete (istantaneo, per il matching).
    * In islanding il nodo è isolato: presenta net=0 (neutro) così la cloud non lo
    * abbina come donatore/richiedente. Il LED usa invece il residuo reale (blackout). */
   int net_ext = g_override ? 0 : g_net_after_wh;
   last_net_wh = net_ext;   /* per l'innesco/quantità della negoziazione */
 
-  fmt_kwh(s_gen, sizeof(s_gen), gen);
-  fmt_kwh(s_cons, sizeof(s_cons), cons);
   fmt_kwh(s_net, sizeof(s_net), net_ext / 1000.0f);
-  fmt_kwh(s_soc, sizeof(s_soc), g_soc);
 
-  int len = snprintf(app_buffer, APP_BUFFER_SIZE,
-                     "{\"node\":%u,\"ts\":%lu,\"gen\":%s,\"cons\":%s,"
-                     "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u,\"day\":%d,"
-                     "\"ntx\":%lu,\"nok\":%lu}",
-                     node_num, (unsigned long)clock_seconds(),
-                     s_gen, s_cons, s_net, s_soc, ml_class_next(), seq,
-                     is_daytime() ? 1 : 0,
-                     (unsigned long)g_neg_tx, (unsigned long)g_neg_ok);
+  int len;
+  if(g_filter_on) {
+    /* Adattivo #2: payload COMPATTO — campi essenziali (node, gen/cons aggregati, net,
+     * seq) + contatori negoziazione. Si lasciano fuori ts/soc/cls/day → meno byte.
+     * gen/cons restano (aggregati) per non azzerare self_cons/import lato cloud. */
+    len = snprintf(app_buffer, APP_BUFFER_SIZE,
+                   "{\"node\":%u,\"gen\":%s,\"cons\":%s,\"net\":%s,\"seq\":%u,"
+                   "\"ntx\":%lu,\"nok\":%lu}",
+                   node_num, s_gen, s_cons, s_net, seq,
+                   (unsigned long)g_neg_tx, (unsigned long)g_neg_ok);
+  } else {
+    char s_soc[16];
+    fmt_kwh(s_soc, sizeof(s_soc), g_soc);
+    len = snprintf(app_buffer, APP_BUFFER_SIZE,
+                   "{\"node\":%u,\"ts\":%lu,\"gen\":%s,\"cons\":%s,"
+                   "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u,\"day\":%d,"
+                   "\"ntx\":%lu,\"nok\":%lu}",
+                   node_num, (unsigned long)clock_seconds(),
+                   s_gen, s_cons, s_net, s_soc, ml_class_next(), seq,
+                   is_daytime() ? 1 : 0,
+                   (unsigned long)g_neg_tx, (unsigned long)g_neg_ok);
+  }
+  g_gen_acc = 0.0f;   /* finestra di aggregazione chiusa: riparte dal prossimo slot */
+  g_cons_acc = 0.0f;
 
   if(len <= 0 || len >= APP_BUFFER_SIZE) {
     printf("MQTT: payload troppo lungo, telemetria saltata (slot=%u)\n", slot);
@@ -577,12 +617,13 @@ publish_telemetry(void)
                         MQTT_QOS_LEVEL_0, MQTT_RETAIN_OFF);
 
   if(status == MQTT_STATUS_OUT_QUEUE_FULL) {
+    /* seq è già avanzato per questo slot (vedi loop): il messaggio non parte e il
+     * cloud vedrà un buco nella sequenza → conteggiato come perso (PDR scende). */
     printf("MQTT: coda di invio piena, telemetria saltata (seq=%u)\n", seq);
-    return;   /* non incrementare seq: il messaggio non è stato accodato */
+    return;
   }
 
   printf("MQTT pub %s -> %s\n", pub_topic, app_buffer);
-  seq++;      /* messaggio accodato: avanza il contatore di sequenza */
 }
 /*---------------------------------------------------------------------------*/
 /* Payload di registrazione (§4.1): condiviso da MQTT (2.4) e CoAP (2.5). */
@@ -824,6 +865,19 @@ mqtt_backoff_delay(void)
   return d + ((random_rand() + node_id) % (MQTT_BACKOFF_JITTER + 1));
 }
 /*---------------------------------------------------------------------------*/
+/* Topic da sottoscrivere, in ordine. Indicizzato da sub_index (vedi loop). Il
+ * primo è per-nodo (status), gli altri due broadcast (data rate #1, filtering #2). */
+static const char *
+sub_topic(uint8_t i)
+{
+  switch(i) {
+  case 0:  return status_topic;
+  case 1:  return SLOT_TOPIC;
+  case 2:  return FILTER_TOPIC;
+  default: return NULL;
+  }
+}
+/*---------------------------------------------------------------------------*/
 /* Handler eventi MQTT (invocato dal core in modo asincrono).                 */
 static void
 mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
@@ -834,6 +888,8 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
     state = STATE_CONNECTED;
     mqtt_attempts = 0;        /* connessione riuscita → azzera il backoff */
     not_ready_slots = 0;      /* riparte pulito il conteggio del watchdog */
+    sub_index = 0;            /* clean session: ri-sottoscrivi tutto da capo */
+    sub_pending = false;
     etimer_set(&pub_timer, g_slot_interval);   /* avvia la cadenza di telemetria */
     break;
 
@@ -859,14 +915,15 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
       }
       break;
     }
-    if(msg != NULL && strcmp(msg->topic, COAP_MODE_TOPIC) == 0) {
-      /* Fase 4 (adattivo #2): {"non":1} → negoziazione in NON; {"non":0} → CON. */
+    if(msg != NULL && strcmp(msg->topic, FILTER_TOPIC) == 0) {
+      /* Fase 4 (adattivo #2 = filtering a bordo): {"on":1} → telemetria filtrata
+       * (send-on-delta + payload compatto); {"on":0} → telemetria piena. */
       const char *m = find_after((const char *)msg->payload_chunk,
-                                 (int)msg->payload_length, "\"non\":");
+                                 (int)msg->payload_length, "\"on\":");
       if(m != NULL) {
-        g_coap_non = (*m == '1');
-        printf("COAP mode: negoziazione %s\n",
-               g_coap_non ? "NON (non-confirmable)" : "CON (confirmable)");
+        g_filter_on = (*m == '1');
+        printf("FILTER: telemetria %s\n",
+               g_filter_on ? "filtrata (send-on-delta + compatta)" : "piena");
       }
       break;
     }
@@ -885,6 +942,12 @@ mqtt_event(struct mqtt_connection *m, mqtt_event_t event, void *data)
   }
 
   case MQTT_EVENT_SUBACK:
+    if(sub_pending) {        /* SUBACK ricevuto → sottoscrizione confermata, vai avanti */
+      sub_pending = false;
+      sub_index++;
+    }
+    break;
+
   case MQTT_EVENT_UNSUBACK:
   case MQTT_EVENT_PUBACK:
     break;
@@ -987,13 +1050,23 @@ PROCESS_THREAD(prosumer_process, ev, data)
         if(!registered && mqtt_ready(&conn)) {
           publish_registry();
         }
-        /* Fase 3: sottoscrizione (una volta) al canale di comando della cloud. */
-        if(registered && !subscribed && mqtt_ready(&conn)) {
-          mqtt_subscribe(&conn, NULL, status_topic, MQTT_QOS_LEVEL_1);
-          mqtt_subscribe(&conn, NULL, SLOT_TOPIC, MQTT_QOS_LEVEL_1);       /* Fase 4: data rate */
-          mqtt_subscribe(&conn, NULL, COAP_MODE_TOPIC, MQTT_QOS_LEVEL_1);  /* Fase 4: CON/NON */
-          subscribed = true;
-          printf("MQTT: subscribe %s + %s + %s\n", status_topic, SLOT_TOPIC, COAP_MODE_TOPIC);
+        /* Sottoscrizione ai canali di comando della cloud (status/slot/coapmode),
+         * una alla volta e CONFERMATA dal SUBACK: avanza sub_index solo in
+         * MQTT_EVENT_SUBACK. Se il SUBACK non arriva entro SUB_RETRY (perso sulla
+         * mesh marginale), ritenta lo stesso topic → niente sottoscrizioni "fantasma"
+         * mai confermate. Si rifà tutto da capo a ogni CONNECTED (clean session). */
+        if(registered && mqtt_ready(&conn) && sub_index < N_SUB_TOPICS) {
+          if(!sub_pending) {
+            const char *t = sub_topic(sub_index);
+            if(mqtt_subscribe(&conn, NULL, (char *)t, MQTT_QOS_LEVEL_1)
+                 == MQTT_STATUS_OK) {
+              printf("MQTT: subscribe %s\n", t);
+              sub_pending = true;
+              etimer_set(&sub_timer, SUB_RETRY);
+            }
+          } else if(etimer_expired(&sub_timer)) {
+            sub_pending = false;   /* SUBACK non arrivato: ritenta lo stesso topic */
+          }
         }
         /* Una telemetria per slot: pubblica e avanza il tempo simulato. */
         if(etimer_expired(&pub_timer)) {
@@ -1001,51 +1074,75 @@ PROCESS_THREAD(prosumer_process, ev, data)
            * della telemetria e delle query /surplus. Gira anche se MQTT non è
            * pronto (la batteria e il server CoAP sono indipendenti dal broker). */
           battery_dispatch();
-          if(mqtt_ready(&conn)) {
-            not_ready_slots = 0;   /* buffer TCP sano: azzera il watchdog */
-            publish_telemetry();   /* aggiorna anche g_pred_cls (previsione ML) */
-            /* Fase 3 — la negoziazione è guidata dalla cloud (community/<id>/status,
-             * gestito in mqtt_event). Regime AUTONOMO (cloud silente da WATCHDOG_SLOTS):
-             * la DECISIONE di negoziare è presa DALL'ML A BORDO, non dal dato misurato.
-             * Se il modello PREVEDE deficit per il prossimo slot (g_pred_cls==ML_DEFICIT),
-             * il nodo cerca un donatore IN ANTICIPO, prima che il deficit si manifesti
-             * (requisito di bando: "forecasting some metrics and making a decision …
-             * directly on the IoT device"). Senza l'ML il nodo non avrebbe questo
-             * innesco: la previsione muove davvero il comportamento. La quantità è
-             * stimata dalla previsione (forecast_deficit_wh, da lag48), non dalla misura. */
-            slots_since_status++;
-            /* La batteria copre per prima: negozia solo se il deficit PREVISTO
-             * supera la carica disponibile, e chiede unicamente il residuo. */
-            int avail_wh = (int)(g_soc * BATT_CAP_WH);
-            int forecast_wh = forecast_deficit_wh();
-            if(g_pred_cls == ML_DEFICIT && forecast_wh > avail_wh &&
-               !negotiating && !g_override && slots_since_status > WATCHDOG_SLOTS) {
-              g_deficit_wh = forecast_wh - avail_wh;   /* solo ciò che la batteria non copre */
-              g_have_target = false;   /* modalità autonoma (neighbor table) */
-              negotiating = true;
-              printf("ML: previsto deficit prossimo slot -> negoziazione anticipata "
-                     "(%d Wh residui, batteria %d Wh, cloud silente da %d slot)\n",
-                     g_deficit_wh, avail_wh, slots_since_status);
-              process_poll(&negotiate_process);
-            }
-            /* Ri-registrazione se la cloud tace a lungo: l'id vive nella RAM del nodo,
-             * ma la cloud al riavvio perde la mappa id→indirizzo → re-POST /registry
-             * la rinfresca (stesso id, idempotente). */
-            if((slots_since_status % RE_REGISTER_SLOTS) == 0) {
-              printf("re-registrazione: cloud silente da %d slot\n", slots_since_status);
-              process_poll(&register_process);
-            }
+          /* Adattivo #2 (filtering a bordo): in modalità filtro pubblica solo se il
+           * net è cambiato oltre soglia (send-on-delta) o è scaduto il cap di silenzio
+           * (liveness, < failTimeout cloud), altrimenti SOPPRIME lo slot. seq avanza
+           * solo sugli slot "voluti": uno soppresso dal filtro non crea buco (non è
+           * perdita); uno voluto ma non spedito per congestione sì → il PDR distingue
+           * il filtro intenzionale dalla perdita reale. */
+          int net_now = g_override ? 0 : g_net_after_wh;
+          int dnet = net_now - last_pub_net_wh;
+          if(dnet < 0) { dnet = -dnet; }
+          bool want_pub = !g_filter_on || dnet >= FILTER_DELTA_WH
+                          || slots_since_pub >= FILTER_MAX_SILENCE;
+          if(!want_pub) {
+            slots_since_pub++;   /* slot soppresso dal filtro: niente seq, niente buco */
           } else {
-            printf("MQTT: non pronto, telemetria rimandata (slot=%u)\n", slot);
-            /* Watchdog: se il buffer TCP resta incastrato (CONNECTED ma non pronto)
-             * per troppi slot, forza disconnect → reconnect (col backoff) per sbloccarlo. */
-            if(++not_ready_slots >= MQTT_WATCHDOG_SLOTS) {
-              printf("MQTT watchdog: %u slot non pronto -> disconnetto e riconnetto\n",
-                     not_ready_slots);
-              not_ready_slots = 0;
-              mqtt_disconnect(&conn);
+            seq++;
+            slots_since_pub = 0;
+            last_pub_net_wh = net_now;
+            if(mqtt_ready(&conn)) {
+              not_ready_slots = 0;   /* buffer TCP sano: azzera il watchdog */
+              publish_telemetry();   /* aggiorna anche g_pred_cls (previsione ML) */
+              /* Fase 3 — la negoziazione è guidata dalla cloud (community/<id>/status,
+               * gestito in mqtt_event). Regime AUTONOMO (cloud silente da WATCHDOG_SLOTS):
+               * la DECISIONE di negoziare è presa DALL'ML A BORDO, non dal dato misurato.
+               * Se il modello PREVEDE deficit per il prossimo slot (g_pred_cls==ML_DEFICIT),
+               * il nodo cerca un donatore IN ANTICIPO, prima che il deficit si manifesti
+               * (requisito di bando: "forecasting some metrics and making a decision …
+               * directly on the IoT device"). Senza l'ML il nodo non avrebbe questo
+               * innesco: la previsione muove davvero il comportamento. La quantità è
+               * stimata dalla previsione (forecast_deficit_wh, da lag48), non dalla misura. */
+              slots_since_status++;
+              /* La batteria copre per prima: negozia solo se il deficit PREVISTO
+               * supera la carica disponibile, e chiede unicamente il residuo. */
+              int avail_wh = (int)(g_soc * BATT_CAP_WH);
+              int forecast_wh = forecast_deficit_wh();
+              /* Sotto congestione (adattivo #2 = filter attivo) si SPEGNE lo sweep P2P
+               * autonomo (!g_filter_on): interrogare i vicini ogni slot floda un canale
+               * già saturo e quasi mai trova un donatore. Il nodo cade sul backstop normale
+               * (batteria/griglia via update_source_led / PUT cloud); la cloud-directed
+               * (community/<id>/status) resta attiva e può comunque servire dalla comunità. */
+              if(g_pred_cls == ML_DEFICIT && forecast_wh > avail_wh &&
+                 !negotiating && !g_override && !g_filter_on &&
+                 slots_since_status > WATCHDOG_SLOTS) {
+                g_deficit_wh = forecast_wh - avail_wh;   /* solo ciò che la batteria non copre */
+                g_have_target = false;   /* modalità autonoma (neighbor table) */
+                negotiating = true;
+                printf("ML: previsto deficit prossimo slot -> negoziazione anticipata "
+                       "(%d Wh residui, batteria %d Wh, cloud silente da %d slot)\n",
+                       g_deficit_wh, avail_wh, slots_since_status);
+                process_poll(&negotiate_process);
+              }
+              /* Ri-registrazione se la cloud tace a lungo: l'id vive nella RAM del nodo,
+               * ma la cloud al riavvio perde la mappa id→indirizzo → re-POST /registry
+               * la rinfresca (stesso id, idempotente). */
+              if((slots_since_status % RE_REGISTER_SLOTS) == 0) {
+                printf("re-registrazione: cloud silente da %d slot\n", slots_since_status);
+                process_poll(&register_process);
+              }
+            } else {
+              printf("MQTT: non pronto, telemetria rimandata (slot=%u)\n", slot);
+              /* Watchdog: se il buffer TCP resta incastrato (CONNECTED ma non pronto)
+               * per troppi slot, forza disconnect → reconnect (col backoff) per sbloccarlo. */
+              if(++not_ready_slots >= MQTT_WATCHDOG_SLOTS) {
+                printf("MQTT watchdog: %u slot non pronto -> disconnetto e riconnetto\n",
+                       not_ready_slots);
+                not_ready_slots = 0;
+                mqtt_disconnect(&conn);
+              }
             }
-          }
+          }   /* fine ramo want_pub (slot voluto) */
           /* 2.7: notifica push agli observer di /surplus (indipendente da MQTT). */
           notify_surplus_observers();
           slot = (slot + 1) % N_SLOTS;
@@ -1136,12 +1233,10 @@ PROCESS_THREAD(negotiate_process, ev, data)
     for(pi = 0; pi < npeers && !done; pi++) {
       coap_endpoint_snprint(ep_str, sizeof(ep_str), &peers[pi]);
 
-      coap_init_message(request, g_coap_non ? COAP_TYPE_NON : COAP_TYPE_CON,
-                        COAP_GET, 0);
+      coap_init_message(request, COAP_TYPE_CON, COAP_GET, 0);
       coap_set_header_uri_path(request, "/surplus");
       g_neg_tx++;   /* Fase 4: messaggio di negoziazione inviato */
-      printf("CoAP client: GET %s/surplus (%s)\n", ep_str,
-             g_coap_non ? "NON" : "CON");
+      printf("CoAP client: GET %s/surplus\n", ep_str);
       COAP_BLOCKING_REQUEST(&peers[pi], request, client_surplus_handler);
 
       if(!g_surplus_valid || g_peer_surplus_wh <= 0) {
@@ -1157,13 +1252,11 @@ PROCESS_THREAD(negotiate_process, ev, data)
       peer_label = peers[pi].ipaddr.u8[15];
       blen = snprintf(body, sizeof(body), "from=%u&to=%u&amount=%s",
                       peer_label, node_num, s_amount);
-      coap_init_message(request, g_coap_non ? COAP_TYPE_NON : COAP_TYPE_CON,
-                        COAP_POST, 0);
+      coap_init_message(request, COAP_TYPE_CON, COAP_POST, 0);
       coap_set_header_uri_path(request, "/allocate");
       coap_set_payload(request, (uint8_t *)body, blen);
       g_neg_tx++;   /* Fase 4: messaggio di negoziazione inviato */
-      printf("CoAP client: POST %s/allocate  %s (%s)\n", ep_str, body,
-             g_coap_non ? "NON" : "CON");
+      printf("CoAP client: POST %s/allocate  %s\n", ep_str, body);
       COAP_BLOCKING_REQUEST(&peers[pi], request, client_allocate_handler);
       if(g_allocate_ok) {
         g_neg_ok++;   /* Fase 4: allocazione confermata */

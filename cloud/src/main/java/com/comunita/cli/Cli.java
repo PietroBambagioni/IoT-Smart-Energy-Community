@@ -30,8 +30,6 @@ import java.util.Locale;
  * App, così condividono gli oggetti VIVI (la stessa istanza di ControlLogic,
  * MqttIngest, Db usata dal ControlLoop) → l'effetto è immediato:
  *   - set-policy &lt;fairness|soc|reciprocity&gt;  cambia l'ordinamento del matching;
- *   - set-price &lt;v&gt;                          pubblica community/price (innesca
- *                                              anche il burst dello scenario 1, Fase 4);
  *   - status                                  stampa policy + ultimi stati nodo (read-only).
  *
  * Ogni riga è parsata da una nuova CommandLine(this): picocli gestisce parsing,
@@ -43,7 +41,7 @@ import java.util.Locale;
  * terminale, l'operatore digita i comandi e ne vede la risposta NELLO STESSO
  * terminale, senza che la riga venga sommersa dai log.
  */
-@Command(name = "comunita", subcommands = {Cli.SetPolicy.class, Cli.SetPrice.class, Cli.SetSlot.class,
+@Command(name = "comunita", subcommands = {Cli.SetPolicy.class, Cli.SetSlot.class,
         Cli.SetScenario.class, Cli.SetAdaptive.class, Cli.Status.class, Cli.Neighbors.class})
 public final class Cli {
 
@@ -98,8 +96,8 @@ public final class Cli {
 
     private static void printHelp() {
         System.err.println("CLI comandi: set-policy <fairness|soc|reciprocity> | "
-                + "set-price <v> | set-slot <ms> | set-scenario <baseline|congestion|failure> | "
-                + "set-adaptive <rate|coap|all> <on|off> | status | neighbors <id> | help | quit");
+                + "set-slot <ms> | set-scenario <baseline|congestion|failure> | "
+                + "set-adaptive <rate|filter|all> <on|off> | status | neighbors <id> | help | quit");
     }
 
     /* ------------------------------------------------------------------ */
@@ -119,24 +117,6 @@ public final class Cli {
             } catch (IllegalArgumentException e) {
                 System.err.println("policy non valida: '" + policy
                         + "' (usa fairness | soc | reciprocity)");
-            }
-        }
-    }
-
-    /* ------------------------------------------------------------------ */
-    @Command(name = "set-price", description = "Pubblica community/price (innesca lo scenario 1).")
-    static final class SetPrice implements Runnable {
-        @ParentCommand
-        Cli parent;
-        @Parameters(index = "0", paramLabel = "<prezzo €/kWh>")
-        double price;
-
-        @Override
-        public void run() {
-            try {
-                parent.mqtt.publishPrice(price);
-            } catch (Exception e) {
-                System.err.println("publish price fallito: " + e.getMessage());
             }
         }
     }
@@ -191,11 +171,11 @@ public final class Cli {
     /* ------------------------------------------------------------------ */
     @Command(name = "set-adaptive",
              description = "Attiva/disattiva un meccanismo adattivo (Fase 4, confronto con/senza): "
-                     + "<rate|coap|all> <on|off>.")
+                     + "<rate|filter|all> <on|off>.")
     static final class SetAdaptive implements Runnable {
         @ParentCommand
         Cli parent;
-        @Parameters(index = "0", paramLabel = "<rate|coap|all>")
+        @Parameters(index = "0", paramLabel = "<rate|filter|all>")
         String which;
         @Parameters(index = "1", paramLabel = "<on|off>")
         String value;
@@ -215,18 +195,18 @@ public final class Cli {
             String w = which.toLowerCase(Locale.ROOT);
             switch (w) {
                 case "rate" -> parent.run.setAdaptiveRate(on);
-                case "coap" -> parent.run.setAdaptiveCoap(on);
+                case "filter" -> parent.run.setAdaptiveFilter(on);
                 case "all" -> {
                     parent.run.setAdaptiveRate(on);
-                    parent.run.setAdaptiveCoap(on);
+                    parent.run.setAdaptiveFilter(on);
                 }
                 default -> {
-                    System.err.println("meccanismo non valido: '" + which + "' (usa rate | coap | all)");
+                    System.err.println("meccanismo non valido: '" + which + "' (usa rate | filter | all)");
                     return;
                 }
             }
-            System.err.printf("adaptive -> rate=%b coap=%b%n",
-                    parent.run.adaptiveRate(), parent.run.adaptiveCoap());
+            System.err.printf("adaptive -> rate=%b filter=%b%n",
+                    parent.run.adaptiveRate(), parent.run.adaptiveFilter());
         }
     }
 
@@ -238,9 +218,9 @@ public final class Cli {
 
         @Override
         public void run() {
-            System.err.printf("policy: %s | scenario: %s | adaptive(rate=%b,coap=%b) | slot=%dms%n",
+            System.err.printf("policy: %s | scenario: %s | adaptive(rate=%b,filter=%b) | slot=%dms%n",
                     parent.logic.policy(), parent.run.scenario(),
-                    parent.run.adaptiveRate(), parent.run.adaptiveCoap(),
+                    parent.run.adaptiveRate(), parent.run.adaptiveFilter(),
                     parent.run.commandedSlotMs());
             try {
                 List<NodeState> nodes = parent.db.latestStates(parent.staleSeconds);
@@ -275,8 +255,8 @@ public final class Cli {
                         + " non registrato (nessun indirizzo CoAP noto)");
                 return;
             }
-            // CoAP GET diretto al nodo: il nodo riporta indirizzo, stato NDP e ruolo
-            // (defrt) di ogni vicino; l'id assegnato dalla cloud lo annotiamo qui
+            // CoAP GET diretto al nodo: il nodo riporta indirizzo e stato NDP di ogni
+            // vicino; l'id assegnato dalla cloud lo annotiamo qui
             // (il nodo conosce gli indirizzi, non gli id) via reverse-lookup per IID.
             String table = parent.coap.getNeighbors(ip);
             if (table == null) {

@@ -6,7 +6,6 @@ mqtt:
   topics:
     registry: "community/registry"
     telemetry: "community/+/telemetry"   # wildcard per nodo
-    price: "community/price"
 
 coap:
   # CoapServer Californium legato all'indirizzo IPv6 lato tun (raggiungibile dai nodi).
@@ -26,7 +25,7 @@ db:
 control:
   policy: "FAIRNESS"        # FAIRNESS | RECIPROCITY | SOC
   loop_period_s: 5
-  stale_timeout_s: 15       # 3x intervallo telemetria atteso
+  stale_timeout_s: 25       # > 2x(FILTER_MAX_SILENCE x slot) + 1 ciclo watchdog: i nodi filtrati (telemetria rada) non escono dal matching. Separato da metrics.fail_timeout_s (rilevamento guasto, reattivo)
 
 metrics:                    # Fase 4 — campionamento metriche stress test
   period_s: 10              # finestra: ogni N s una riga in `metrics`

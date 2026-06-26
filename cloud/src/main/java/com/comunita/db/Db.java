@@ -74,9 +74,9 @@ public final class Db implements AutoCloseable {
      * Grafana (con/senza adattamento). ts in UTC come measurements.
      */
     private static final String INSERT_METRIC =
-            "INSERT INTO metrics (ts, scenario, adaptive, latency_ms, pdr, msg_rate, "
-            + "self_cons, grid_import, neg_tx, neg_ok) "
-            + "VALUES (UTC_TIMESTAMP(), ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            "INSERT INTO metrics (ts, scenario, adaptive, adaptive_rate, adaptive_coap, "
+            + "latency_ms, pdr, msg_rate, self_cons, grid_import, neg_tx, neg_ok, avg_bytes) "
+            + "VALUES (UTC_TIMESTAMP(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final HikariDataSource ds;
 
@@ -130,21 +130,35 @@ public final class Db implements AutoCloseable {
     }
 
     /** Inserisce un campione di metriche dello stress test (Fase 4). */
-    public void insertMetric(String scenario, boolean adaptive, double latencyMs,
+    public void insertMetric(String scenario, boolean adaptive, boolean adaptiveRate,
+                             boolean adaptiveCoap, double latencyMs,
                              double pdr, double msgRate, double selfCons, double gridImport,
-                             int negTx, int negOk)
+                             int negTx, int negOk, double avgBytes)
             throws SQLException {
         try (Connection c = ds.getConnection();
              PreparedStatement ps = c.prepareStatement(INSERT_METRIC)) {
             ps.setString(1, scenario);
             ps.setBoolean(2, adaptive);
-            ps.setDouble(3, latencyMs);
-            ps.setDouble(4, pdr);
-            ps.setDouble(5, msgRate);
-            ps.setDouble(6, selfCons);
-            ps.setDouble(7, gridImport);
-            ps.setInt(8, negTx);
-            ps.setInt(9, negOk);
+            ps.setBoolean(3, adaptiveRate);
+            ps.setBoolean(4, adaptiveCoap);
+            ps.setDouble(5, latencyMs);
+            // PDR NaN = nessun traffico nella finestra: salva NULL (Grafana disegna
+            // un gap) invece di un valore fittizio, così la linea non resta al 100%.
+            if (Double.isNaN(pdr)) {
+                ps.setNull(6, java.sql.Types.FLOAT);
+            } else {
+                ps.setDouble(6, pdr);
+            }
+            ps.setDouble(7, msgRate);
+            ps.setDouble(8, selfCons);
+            ps.setDouble(9, gridImport);
+            ps.setInt(10, negTx);
+            ps.setInt(11, negOk);
+            if (Double.isNaN(avgBytes)) {
+                ps.setNull(12, java.sql.Types.FLOAT);
+            } else {
+                ps.setDouble(12, avgBytes);
+            }
             ps.executeUpdate();
         }
     }

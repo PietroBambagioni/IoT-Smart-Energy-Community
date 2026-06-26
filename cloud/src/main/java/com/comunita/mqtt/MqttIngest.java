@@ -72,7 +72,10 @@ public final class MqttIngest implements MqttCallback {
      * Pubblica l'istruzione di matching su community/&lt;node&gt;/status (Fase 3.3):
      * dice al nodo richiedente da chi prendere energia e quanto. Il nodo, alla
      * ricezione, esegue GET /surplus + POST /allocate verso `getFrom` (resta client
-     * CoAP). QoS 1: comando, più affidabile della telemetria (QoS 0).
+     * CoAP). QoS 0: il client MQTT di Contiki-NG NON gestisce i PUBLISH in ingresso
+     * con QoS>0 (mqtt.c: "incoming PUBLISH with QoS > 0, not supported") → il parser
+     * si disallinea sul packet-id e il nodo scarta il comando. L'affidabilità è a
+     * livello applicativo: la cloud ripubblica lo status a ogni control loop + watchdog.
      */
     public void publishStatus(int node, int getFrom, String getFromAddr, double amount)
             throws MqttException {
@@ -81,45 +84,38 @@ public final class MqttIngest implements MqttCallback {
         String payload = String.format(Locale.US,
                 "{\"get_from\":%d,\"get_from_addr\":\"%s\",\"amount\":%.3f,\"source\":\"community\"}",
                 getFrom, addr, amount);
-        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
+        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 0, false);
         System.out.printf("status -> %s %s%n", topic, payload);
-    }
-
-    /**
-     * Pubblica il prezzo su community/price (§4.1): broadcast cloud→nodi, usato
-     * dalla CLI (Fase 3.5, set-price) e come innesco del burst dello scenario 1
-     * (Fase 4). QoS 1: è un comando di controllo, non telemetria.
-     */
-    public void publishPrice(double price) throws MqttException {
-        String topic = "community/price";
-        String payload = String.format(Locale.US,
-                "{\"price\":%.3f,\"ts\":%d}", price, System.currentTimeMillis() / 1000L);
-        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
-        System.out.printf("price -> %s %s%n", topic, payload);
     }
 
     /**
      * Pubblica il nuovo slot di telemetria su community/slot: broadcast cloud→nodi
      * (Fase 4, scenario congestione). Tutti i nodi cambiano insieme il data rate
-     * → traffico sincronizzato. QoS 1 (comando di controllo, deve arrivare).
+     * → traffico sincronizzato. QoS 0: il client del nodo non gestisce i PUBLISH in
+     * ingresso a QoS>0 (vedi publishStatus); il retain garantisce la riconsegna.
      */
     public void publishSlot(int slotMs) throws MqttException {
         String topic = "community/slot";
         String payload = String.format(Locale.US, "{\"slot_ms\":%d}", slotMs);
-        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
+        // retain=true: il broker conserva l'ultimo slot e lo riconsegna a ogni nodo
+        // che (ri)sottoscrive dopo una disconnessione → niente nodi rimasti a un rate
+        // vecchio dopo le tempeste di riconnessione del watchdog.
+        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 0, true);
         System.out.printf("slot -> %s %s%n", topic, payload);
     }
 
     /**
-     * Pubblica la modalità CoAP della negoziazione su community/coapmode: broadcast
-     * cloud→nodi (Fase 4, adattivo #2). non=true → i nodi negoziano in NON
-     * (non-confirmable); non=false → CON. QoS 1 (comando di controllo).
+     * Pubblica il flag di filtering a bordo su community/filter: broadcast cloud→nodi
+     * (Fase 4, adattivo #2). on=true → i nodi filtrano la telemetria (send-on-delta +
+     * payload compatto); on=false → telemetria piena. QoS 0: il client del nodo non
+     * gestisce i PUBLISH in ingresso a QoS>0 (vedi publishStatus); il retain garantisce
+     * la riconsegna ai nodi che si ri-sottoscrivono dopo una disconnessione.
      */
-    public void publishCoapMode(boolean non) throws MqttException {
-        String topic = "community/coapmode";
-        String payload = String.format(Locale.US, "{\"non\":%d}", non ? 1 : 0);
-        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 1, false);
-        System.out.printf("coapmode -> %s %s%n", topic, payload);
+    public void publishFilter(boolean on) throws MqttException {
+        String topic = "community/filter";
+        String payload = String.format(Locale.US, "{\"on\":%d}", on ? 1 : 0);
+        client.publish(topic, payload.getBytes(StandardCharsets.UTF_8), 0, true);   // retain (vedi publishSlot)
+        System.out.printf("filter -> %s %s%n", topic, payload);
     }
 
     @Override
@@ -134,7 +130,8 @@ public final class MqttIngest implements MqttCallback {
             Telemetry t = json.readValue(message.getPayload(), Telemetry.class);
             // Fase 4: PDR/#msg + scarto dei dati inconsistenti (duplicati / fuori
             // ordine, non reboot). record() ritorna false → non persistere.
-            if (metrics != null && !metrics.record(t.node, t.seq, t.gen, t.cons, t.ntx, t.nok)) {
+            if (metrics != null && !metrics.record(t.node, t.seq, t.gen, t.cons, t.ntx, t.nok,
+                    message.getPayload().length)) {
                 System.out.printf("ingest %s -> node=%d seq=%d SCARTATO (dato inconsistente)%n",
                         topic, t.node, t.seq);
                 return;

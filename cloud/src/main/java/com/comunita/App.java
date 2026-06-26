@@ -115,7 +115,7 @@ public final class App {
             shutdown.countDown();
         }));
 
-        // Fase 3.5: CLI interattiva su stdin (set-policy / set-price / status).
+        // Fase 3.5: CLI interattiva su stdin (set-policy / set-slot / status).
         // Gira su un thread daemon e condivide gli oggetti vivi (ControlLogic,
         // MqttIngest, Db) → i comandi hanno effetto immediato sul control loop.
         Cli cli = new Cli(logic, ingest, db, cfg.integer("control", "stale_timeout_s"),
