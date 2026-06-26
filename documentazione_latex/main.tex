@@ -1,0 +1,76 @@
+\documentclass[11pt,a4paper]{article}
+
+% === PACKAGES ===
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{graphicx}        % Per immagini
+\usepackage{caption}
+\usepackage{subcaption}      % Per sottofigure
+\usepackage{float}           % Per posizionamento tabelle/figure
+\usepackage{booktabs}        % Tabelle professionali
+\usepackage{tabularx}        % Tabelle flessibili
+\usepackage{makecell}        % Celle con testo su più righe
+\usepackage{listings}        % Codice sorgente
+\usepackage{xcolor}          % Colori
+\usepackage{amsmath, amssymb}
+\usepackage{hyperref}        % Link cliccabili
+\usepackage{fancyhdr}        % Header/Footer
+\usepackage{titlesec}        % Personalizzazione titoli
+\usepackage{longtable}
+\usepackage{xltabular}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning}
+
+% === HEADER & FOOTER ===
+%\pagestyle{fancy}
+%\fancyhf{}
+%\rhead{DesAIn}
+%\lhead{A.Y. 2025/2026}
+\cfoot{\thepage}
+
+% === CODE LISTINGS STYLE ===
+\lstdefinestyle{mystyle}{
+  backgroundcolor=\color{gray!10},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  stringstyle=\color{orange},
+  breaklines=true,
+  captionpos=b,
+  frame=single
+}
+\lstset{style=mystyle}
+
+% === TITLE PAGE ===
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{1.5cm}
+    \includegraphics[width=0.25\textwidth]{images/logo.png}\\[1.5cm] 
+    {\Large \textsc{Università di Pisa}}\\[0.3cm]
+    {\Large \textsc{Department of Information Engineering}}\\[1.2cm]
+    {\Large Master's Degree in Artificial Intelligence and Data Engineering}\\[0.3cm]
+    {\large Internet of Things}\\[2cm]
+    {\Huge \bfseries Smart Energy Community}\\[5cm]
+    {\large \textbf{Authors:}}\\[0.2cm]
+    {\large A. Doni, P. Bambagioni}\\
+    \vfill
+    {\large Academic Year 2025--2026}
+\end{titlepage}
+
+\tableofcontents
+
+\clearpage
+\input{chapters/a}
+
+\clearpage
+\input{chapters/b}
+
+\clearpage
+\input{chapters/c}
+
+\end{document}
