@@ -1,0 +1,129 @@
+\section{Introduzione, caso d'uso e architettura}
+
+\subsection{Caso d'uso: comunità energetica peer-to-peer}
+
+Il progetto implementa e valuta sperimentalmente una \emph{comunità energetica
+peer-to-peer} (P2P) nel dominio dei \emph{Distributed Energy Systems}: un insieme
+di nodi \emph{prosumer} (consumatori che producono anche energia tramite
+fotovoltaico) che coordinano fra loro lo scambio di energia per
+\textbf{massimizzare l'autoconsumo della comunità} e ridurre il prelievo dalla
+rete elettrica. Il caso d'uso è scelto fra i tre ammessi dal bando ed è
+sviluppato in tutte le sue componenti: sensori che misurano, un modello che
+decide a bordo, una negoziazione fra pari e una cloud che aggrega e attua.
+
+Ogni nodo (a) simula la propria generazione fotovoltaica e il consumo a partire
+da dati reali del dataset Ausgrid \emph{Solar home electricity data}, campionati
+a 30 minuti ed embeddati nel firmware (\texttt{node\_data.h}, 5 nodi $\times$ 672
+slot); (b) \textbf{prevede a bordo}, con un albero di decisione addestrato in
+Colab e portato a codice C con \texttt{emlearn}, la classe
+(surplus/neutro/deficit) del net-load del prossimo intervallo, e \textbf{usa
+tale previsione per decidere} se avviare \emph{in anticipo} una negoziazione di
+scambio, in funzione dello stato della batteria; (c) pubblica la telemetria su
+\texttt{community/<id>/telemetry} via \textbf{MQTT} (con un campo \texttt{seq}
+monotòno per il calcolo del \emph{packet delivery ratio}); (d) negozia gli
+scambi con i vicini via \textbf{CoAP}, in cui agisce sia da \textbf{server}
+(espone \texttt{/surplus}, \texttt{/soc}, \texttt{/allocate}, \texttt{/source},
+\texttt{/neighbors}) sia da \textbf{client} (\texttt{GET /surplus} +
+\texttt{POST /allocate} \emph{confirmable} verso il donatore). Una
+\textbf{Cloud Application} in Java (Eclipse Paho + Eclipse Californium) raccoglie
+i dati in \textbf{MySQL}, esegue una \emph{control logic} closed-loop che abbina
+surplus e deficit e attua sugli attuatori, espone una \textbf{CLI} (picocli) per
+l'input utente e alimenta i pannelli \textbf{Grafana}.
+
+Il sistema è progettato per il deployment su \textbf{dongle nRF52840} reali
+(5~prosumer + 1~border router; accesso esterno tramite border router e
+\texttt{tunslip6}) ed è stato validato sia in \textbf{Cooja/Contiki-NG} sia
+\textbf{su hardware fisico}. Coerentemente con la natura del caso d'uso --- molti
+nodi che riportano periodicamente lo stato a un collettore (pattern
+\emph{many-to-one}) e pochi scambi punto-punto attivati a domanda (pattern
+\emph{request/response}) --- si adottano \textbf{entrambi} i protocolli
+applicativi richiesti dal bando, con i ruoli motivati nella
+Sezione~\ref{sec:protocolli}. La valutazione sperimentale
+(Sezione~\ref{sec:valutazione}) dimostra non solo il corretto funzionamento, ma
+anche il comportamento del sistema \textbf{sotto stress}: due scenari
+(congestione di rete e guasto/intermittenza dei nodi) e due \textbf{meccanismi
+adattivi}, confrontati con e senza adattamento.
+
+\subsection{Architettura a tre piani}
+\label{sec:architettura}
+
+Il sistema è organizzato in \textbf{tre piani} che comunicano attraverso il
+\emph{tunnel} IPv6 del border router (\texttt{tunslip6}, prefisso
+\texttt{fd00::/64}, oppure \texttt{fd11::/64} per evitare collisioni con la LAN
+dell'host).
+
+\paragraph{1. Piano dei nodi} (\texttt{firmware/prosumer/}, C su Contiki-NG,
+piattaforme \texttt{cooja} e \texttt{nrf52840}). Il firmware è organizzato in più
+\emph{process} Contiki cooperativi (telemetria/slot, \texttt{negotiate\_process},
+\texttt{register\_process}, \texttt{button\_process}). Ogni nodo legge i dati
+PV/consumo \textbf{embeddati} in \texttt{node\_data.h}, prevede a bordo con
+\texttt{model.h} la classe del prossimo net-load e dispone di una
+\textbf{batteria locale} (\texttt{battery\_dispatch()}, gerarchia
+PV~$\rightarrow$~batteria~$\rightarrow$~comunità~$\rightarrow$~rete, riserva al
+50\% del SoC). È \textbf{client MQTT} (telemetria e registrazione) e
+contemporaneamente \textbf{server e client CoAP} (espone \texttt{/surplus}
+\emph{Observable}, \texttt{/soc}, \texttt{/allocate}, \texttt{/source},
+\texttt{/neighbors}; in deficit itera la \emph{neighbor table} IPv6/RPL e
+interroga i vicini). Interagisce con l'utente fisico tramite \textbf{bottone}
+(islanding manuale, \texttt{button\_hal}) e \textbf{LED} (sorgente attiva:
+rosso~=~rete, verde~=~comunità, giallo~=~batteria).
+
+\paragraph{2. Piano cloud} (\texttt{cloud/}, Java/Maven, package
+\texttt{com.comunita}). \texttt{MqttIngest} (Eclipse Paho) sottoscrive
+\texttt{community/+/telemetry} e \texttt{community/registry} e persiste in MySQL
+tramite \texttt{Db} (pool HikariCP); \texttt{RegistryResource} (Eclipse
+Californium) è il server CoAP \texttt{POST /registry} che \textbf{assegna
+dinamicamente l'id} del nodo sull'IID/EUI-64 del \emph{source address}
+(\texttt{IdAllocator} idempotente); \texttt{CommandClient} (Californium) è il
+client verso gli attuatori (\texttt{PUT /source} \emph{confirmable}). La
+\emph{control logic} (\texttt{ControlLogic.match()} greedy + \texttt{Policy}
+commutabile) abbina surplus e deficit, \texttt{Dispatcher} invia i comandi sui
+due canali e \texttt{ControlLoop} (Runnable) orchestra il ciclo closed-loop su
+\texttt{ScheduledExecutorService}. La \texttt{Cli} (picocli, thread su stdin)
+fornisce l'input utente a runtime.
+
+\paragraph{3. Piano persistenza/UI.} MySQL con quattro tabelle
+(\texttt{devices}, \texttt{measurements}, \texttt{actuators}, \texttt{metrics};
+con \texttt{net\_load = GC + CL $-$ GG}) e Grafana con datasource MySQL
+(\emph{Session timezone}~=~UTC) per i pannelli di metriche, parametrizzati per le
+variabili \texttt{\$scenario} e \texttt{\$adaptive} (confronto con/senza
+adattamento).
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  >=Latex,
+  node distance=8mm and 14mm,
+  box/.style={draw, rounded corners, align=center, minimum height=11mm,
+              inner sep=4pt, font=\small},
+  lbl/.style={font=\scriptsize}
+]
+  \node[box, fill=blue!8]   (nodi)  {Nodi prosumer\\[-1pt]{\scriptsize nRF52840 / Cooja}\\[-1pt]{\scriptsize MQTT client, CoAP server/client, ML}};
+  \node[box, fill=gray!12, right=of nodi] (br) {Border\\Router};
+  \node[box, fill=green!10, right=of br]  (cloud) {Cloud App (Java)\\[-1pt]{\scriptsize Broker MQTT, CoAP registry, control loop}};
+  \node[box, fill=gray!6, above=of cloud] (cli) {Input utente (CLI)};
+  \node[box, fill=orange!12, below=of cloud] (db) {MySQL\\[-1pt]{\scriptsize devices, measurements, actuators, metrics}};
+  \node[box, fill=yellow!18, right=of db] (graf) {Grafana};
+
+  \draw[<->] (nodi) -- node[lbl, above]{MQTT/CoAP} (br);
+  \draw[<->] (br) -- (cloud);
+  \draw[->] (cli) -- (cloud);
+  \draw[->] (cloud) -- (db);
+  \draw[->] (db) -- (graf);
+\end{tikzpicture}%
+}
+\caption{Architettura a tre piani: i nodi prosumer (sinistra) comunicano via
+MQTT/CoAP attraverso il border router con la Cloud App, che persiste in MySQL e
+alimenta Grafana; la CLI fornisce l'input utente.}
+\label{fig:architettura}
+\end{figure}
+
+\paragraph{Flusso dati principale.} I nodi pubblicano telemetria su
+\texttt{community/<id>/telemetry}; la cloud la persiste in \texttt{measurements};
+il control loop legge lo stato più recente, calcola il matching e attua via
+\texttt{community/<id>/status} (MQTT, istruzione di scambio) e
+\texttt{PUT /source} (CoAP, LED); il nodo richiedente negozia infine
+\emph{direttamente} con il donatore (CoAP \texttt{GET /surplus} +
+\texttt{POST /allocate}). Grafana legge da MySQL. Il controllo è quindi
+\textbf{centralizzato nella decisione} ma con \textbf{esecuzione P2P}.

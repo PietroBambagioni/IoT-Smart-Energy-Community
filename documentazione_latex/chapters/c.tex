@@ -1,0 +1,152 @@
+\section{Valutazione sperimentale e conclusioni}
+\label{sec:valutazione}
+
+Il bando richiede un'\emph{experimental evaluation} che dimostri il
+comportamento del sistema in regime normale \textbf{e} sotto stress, con due
+scenari obbligatori, due meccanismi adattivi e il confronto \textbf{con/senza}
+adattamento. Le sottosezioni che riportano i risultati numerici
+(Tabelle~\ref{tab:res1}--\ref{tab:res2} e figure di Grafana) vanno completate al
+termine delle run finali; la metodologia e i meccanismi sono già fissati e
+descritti qui.
+
+\subsection{Metriche e metodologia}
+
+\begin{itemize}
+  \item \textbf{Latenza}: misurata come RTT del \textbf{CoAP CON} lato cloud
+  (\texttt{System.nanoTime()} attorno a \texttt{CoapClient.advanced()} di
+  Californium), per usare un \textbf{orologio unico} ed evitare il confronto fra
+  i clock del mote e dell'host. Per MQTT si riportano inter-arrivo e jitter, non
+  una latenza one-way assoluta.
+  \item \textbf{Packet Delivery Ratio (PDR)}: ricavato dai \texttt{seq} monotòni
+  per nodo come $\text{ricevuti}/(\text{seq}_{\max}-\text{seq}_{\min}+1)$.
+  \item \textbf{Messaggi al secondo} ricevuti dalla Cloud Application.
+  \item Metriche di dominio: \textbf{self-consumption} della comunità e
+  \textbf{import dalla rete} (deficit residuo non coperto).
+\end{itemize}
+
+\textbf{Protocollo sperimentale.} Per ciascun meccanismo si eseguono \textbf{una
+run senza} e \textbf{una run con} adattamento, a parità di durata e di
+\emph{seed} di Cooja. Ogni campione è salvato nella tabella \texttt{metrics} con
+le colonne \texttt{scenario} e \texttt{adaptive}, così le due serie possono
+essere sovrapposte in Grafana.
+
+\subsection{Scenario 1 --- Congestione di rete}
+\label{sec:scenario1}
+
+\textbf{Induzione.} Si aumenta il rate di telemetria e si genera un
+\textbf{burst sincronizzato}: al cambio di \texttt{community/price} tutti i nodi
+reagiscono insieme (pubblicazione immediata e rinegoziazione). Senza adattamento
+ci si attende che i messaggi/secondo esplodano, il PDR cali e la latenza
+dell'handshake CoAP salga.
+
+\textbf{Meccanismo adattivo 1.} Combinazione di \emph{rate dinamico} /
+\emph{send-on-delta} (un nodo stabile dirada la telemetria, uno vicino a una
+transizione la infittisce) con il \textbf{backoff esponenziale~+~jitter} e il
+\textbf{watchdog MQTT} già implementati nel firmware, e opzionalmente il
+passaggio a \textbf{CBOR} per ridurre i byte. Il backoff de-correla gli handshake
+TCP dei nodi al \emph{join} simultaneo (la condizione di congestione osservata
+sull'hardware), mentre il watchdog sblocca il buffer TCP eventualmente
+incastrato. È atteso che, con adattamento, congestione e messaggi/secondo
+scendano e il PDR recuperi, mantenendo la qualità della decisione vicina alla
+baseline.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l Y Y Y@{}}
+\toprule
+\textbf{Metrica} & \textbf{Senza adatt.} & \textbf{Con adatt.} & \textbf{$\Delta$} \\
+\midrule
+Messaggi/s alla cloud & --- & --- & --- \\
+PDR                   & --- & --- & --- \\
+Latenza CoAP CON (ms) & --- & --- & --- \\
+\bottomrule
+\end{tabularx}
+\caption{Scenario congestione: confronto con/senza adattamento. \emph{Valori da
+inserire dopo le run finali.}}
+\label{tab:res1}
+\end{table}
+
+\subsection{Scenario 2 --- Guasto / intermittenza}
+
+\textbf{Induzione.} Si spegne o si rimuove un mote in Cooja, oppure si introduce
+perdita radio (modello UDGM con \emph{success ratio} ${<}1$) e
+ritardo/scarto dei messaggi.
+
+\textbf{Rilevamento.} La cloud marca un nodo come \textbf{stale} se non ne riceve
+telemetria oltre un timeout (o se la \texttt{GET /surplus} va in timeout), così
+i nodi caduti escono dal matching.
+
+\textbf{Meccanismo adattivo 2.} Degradazione della control logic: i nodi stale
+sono esclusi, per un donatore stale si usa l'ultimo surplus noto
+\textbf{decaduto} (allocazione conservativa) e si ri-prioritizzano i nodi
+rimasti; gli handshake verso i nodi critici viaggiano in CoAP \textbf{CON}. È
+atteso che la self-consumption \textbf{degradi con grazia} e recuperi, e che i
+comandi verso nodi morti scendano a circa zero.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l Y Y Y@{}}
+\toprule
+\textbf{Metrica} & \textbf{Senza adatt.} & \textbf{Con adatt.} & \textbf{$\Delta$} \\
+\midrule
+Self-consumption comunità & --- & --- & --- \\
+Comandi a nodi morti      & --- & --- & --- \\
+Import dalla rete         & --- & --- & --- \\
+\bottomrule
+\end{tabularx}
+\caption{Scenario guasto/intermittenza: confronto con/senza adattamento.
+\emph{Valori da inserire dopo le run finali.}}
+\label{tab:res2}
+\end{table}
+
+\subsection{Dashboard Grafana}
+
+L'interfaccia web richiesta dal bando è realizzata in \textbf{Grafana} con
+datasource MySQL (\emph{Session timezone}~=~UTC). I pannelli previsti sono:
+net-load per nodo, self-consumption, import dalla rete, latenza CoAP, PDR,
+messaggi/secondo e sorgente attiva per nodo (\emph{state timeline}). Le variabili
+di dashboard \texttt{\$scenario} e \texttt{\$adaptive} consentono di sovrapporre
+le curve con/senza adattamento per ogni metrica.
+
+\begin{figure}[H]
+\centering
+\fbox{\parbox[c][3.2cm][c]{0.82\linewidth}{\centering\emph{[Screenshot della
+dashboard Grafana con le curve con/senza adattamento --- da inserire dopo le run
+della valutazione.]}}}
+\caption{Dashboard Grafana delle metriche degli stress test (segnaposto).}
+\label{fig:grafana}
+\end{figure}
+
+\subsection{Conclusioni}
+
+Il progetto realizza una comunità energetica P2P completa che soddisfa i
+requisiti del bando: doppio protocollo applicativo \textbf{MQTT + CoAP} con ruoli
+motivati e CoAP server \emph{e} client sul nodo; \textbf{registrazione dinamica}
+su entrambi i canali con id assegnato dalla cloud; \textbf{ML a bordo} che prende
+una decisione autonoma (la negoziazione anticipata); \textbf{Cloud App} Java con
+persistenza MySQL e control logic closed-loop; \textbf{input utente} via CLI;
+\textbf{bottone e LED}; encoding motivato JSON/CBOR; dashboard \textbf{Grafana}.
+Il sistema è stato validato sia in Cooja sia su \textbf{hardware nRF52840} reale
+(5~prosumer + 1~border router), con il closed-loop osservato end-to-end (un nodo
+in surplus viene abbinato dalla cloud, che gli passa l'indirizzo IPv6 reale del
+donatore, e lo scambio avviene via CoAP).
+
+A valle delle run finali, le conclusioni saranno completate con il
+\textbf{risultato quantitativo chiave} dei due meccanismi adattivi (dalle
+Tabelle~\ref{tab:res1}--\ref{tab:res2}). Fra i possibili sviluppi: il passaggio
+a CBOR pieno come encoding di default sotto stress, l'implementazione della
+politica \texttt{RECIPROCITY} e la persistenza dell'allocatore di id.
+
+\subsection{Riferimenti}
+\label{sec:riferimenti}
+
+\begin{enumerate}
+  \item \textbf{Ausgrid --- Solar home electricity data.} Misure di generazione
+  fotovoltaica e consumo a intervalli di 30 minuti di abitazioni con impianto
+  solare. Licenza \textbf{CC BY 3.0 AU}.
+  \url{https://www.ausgrid.com.au/Industry/Our-Research/Data-to-share/Solar-home-electricity-data}.
+  Dopo l'aggiornamento del sito, il dataset è reperibile pubblicamente anche sul
+  repository \url{https://github.com/pierre-haessig/ausgrid-solar-data}.
+  \item \textbf{Notebook Colab di training:} \texttt{ml/train.ipynb} (incluso
+  nella consegna, con riferimento al dataset e alla licenza).
+\end{enumerate}
