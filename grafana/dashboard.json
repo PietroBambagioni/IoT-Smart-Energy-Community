@@ -100,7 +100,7 @@
      "format": "time_series",
      "editorMode": "code",
      "rawQuery": true,
-     "rawSql": "SELECT ts AS \"time\", net_load AS \"value\", CONCAT('nodo ', node) AS \"metric\" FROM measurements WHERE $__timeFilter(ts) ORDER BY ts"
+     "rawSql": "SELECT ts AS \"time\", net_load AS \"value\", CONCAT('nodo ', node) AS \"metric\" FROM measurements WHERE $__timeFilter(ts) AND islanding = 0 ORDER BY ts"
     }
    ]
   },
@@ -490,6 +490,60 @@
      "editorMode": "code",
      "rawQuery": true,
      "rawSql": "SELECT CASE WHEN adaptive_rate AND adaptive_coap THEN 'rate+filter' WHEN adaptive_rate THEN 'solo rate' WHEN adaptive_coap THEN 'solo filter' ELSE 'nessuno' END AS modalita, ROUND(AVG(pdr),3) AS PDR, ROUND(AVG(msg_rate),2) AS `msg/s`, ROUND(AVG(latency_ms),1) AS `latenza ms`, ROUND(AVG(avg_bytes),0) AS `byte/msg`, SUM(neg_tx) AS neg_tx, SUM(neg_ok) AS neg_ok FROM metrics WHERE $__timeFilter(ts) GROUP BY adaptive_rate, adaptive_coap ORDER BY adaptive_rate, adaptive_coap"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "title": "Islanding per nodo (bottone)",
+   "type": "state-timeline",
+   "datasource": {
+    "type": "mysql",
+    "uid": "${DS_MYSQL}"
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 24,
+    "x": 0,
+    "y": 39
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "spanNulls": false
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": { "text": "connesso", "color": "green", "index": 0 },
+        "1": { "text": "islanding", "color": "red", "index": 1 }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "mergeValues": true,
+    "showValue": "never",
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "mysql",
+      "uid": "${DS_MYSQL}"
+     },
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true,
+     "rawSql": "SELECT $__timeGroup(ts, '5s') AS \"time\", MAX(islanding) AS \"value\", CONCAT('nodo ', node) AS \"metric\" FROM measurements WHERE $__timeFilter(ts) GROUP BY 1, node ORDER BY 1"
     }
    ]
   }

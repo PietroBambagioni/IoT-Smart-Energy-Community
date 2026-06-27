@@ -598,10 +598,10 @@ publish_telemetry(void)
     len = snprintf(app_buffer, APP_BUFFER_SIZE,
                    "{\"node\":%u,\"ts\":%lu,\"gen\":%s,\"cons\":%s,"
                    "\"net\":%s,\"soc\":%s,\"cls\":\"%s\",\"seq\":%u,\"day\":%d,"
-                   "\"ntx\":%lu,\"nok\":%lu}",
+                   "\"ovr\":%d,\"ntx\":%lu,\"nok\":%lu}",
                    node_num, (unsigned long)clock_seconds(),
                    s_gen, s_cons, s_net, s_soc, ml_class_next(), seq,
-                   is_daytime() ? 1 : 0,
+                   is_daytime() ? 1 : 0, g_override ? 1 : 0,
                    (unsigned long)g_neg_tx, (unsigned long)g_neg_ok);
   }
   g_gen_acc = 0.0f;   /* finestra di aggregazione chiusa: riparte dal prossimo slot */

@@ -21,6 +21,7 @@ public class Telemetry {
     public float soc;    // stato di carica batteria [0..1]
     public String cls;   // classe ML: surplus / neutro / deficit
     public int seq;      // contatore monotòno per nodo → base del PDR
+    public int ovr;      // islanding manuale (bottone): 1 = isolato su PV+batteria, 0 = connesso
     public long ntx;     // Fase 4: contatore cumulativo richieste CoAP di negoziazione
     public long nok;     // Fase 4: contatore cumulativo allocazioni andate a buon fine
 }

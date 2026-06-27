@@ -18,8 +18,9 @@ CREATE TABLE IF NOT EXISTS measurements (
   gen       FLOAT,                   -- generazione PV (GG)
   cons      FLOAT,                   -- consumo (GC+CL)
   net_load  FLOAT,                   -- cons - gen
-  soc       FLOAT,
+  soc       FLOAT,                   -- livello batteria
   seq       INT,                     -- per il PDR
+  islanding TINYINT DEFAULT 0,       -- 1 = nodo in islanding (bottone): isolato su PV+batteria
   INDEX (node, ts)
 );
 
@@ -49,9 +50,3 @@ CREATE TABLE IF NOT EXISTS metrics (
   avg_bytes   FLOAT,                 -- Fase 4 (adattivo #2 filtering): byte medi/telemetria
   INDEX (scenario, adaptive, ts)
 );
--- DB già creato (colonne aggiunte dopo): applicare una volta
---   ALTER TABLE metrics ADD COLUMN neg_tx INT, ADD COLUMN neg_ok INT;
---   ALTER TABLE metrics ADD COLUMN adaptive_rate BOOLEAN, ADD COLUMN adaptive_coap BOOLEAN;
---   ALTER TABLE metrics ADD COLUMN avg_bytes FLOAT;
--- (pdr ora = seq-based; la colonna pdr_seq introdotta e poi rimossa: DROP se presente)
---   ALTER TABLE metrics DROP COLUMN pdr_seq;

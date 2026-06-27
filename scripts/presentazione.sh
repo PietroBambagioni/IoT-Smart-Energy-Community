@@ -57,7 +57,7 @@ die()     { c_red "ERRORE: $*"; exit 1; }
 
 # ---------------------------------------------------------------------------- stop
 stop_all() {
-  c_blue ">> stop: spengo tunnel, mosquitto, grafana (per pattern, anche istanze non tracciate)"
+  c_blue ">> stop: spengo tunnel, mosquitto, grafana, cloud"
   # Robusto come cleanup_existing: uccido per pattern, non per PID file (che possono
   # mancare se i servizi sono stati avviati da una run precedente). tunslip6 gira
   # come root -> serve sudo, lo chiedo solo se c'e' davvero un tunnel da fermare.
@@ -73,8 +73,13 @@ stop_all() {
     echo "   mosquitto: nessuno"
   fi
   ( cd "$GRAFANA_DIR" && docker compose down >/dev/null 2>&1 ) && echo "   grafana fermata"
+  if pgrep -f "cloud-0.1.0.jar" >/dev/null 2>&1; then
+    pkill -f "cloud-0.1.0.jar" && echo "   cloud fermato"
+  else
+    echo "   cloud: nessuno"
+  fi
   rm -f "$PID_TUN" "$PID_MOSQ" "$PID_CLOUD"
-  c_green ">> fatto. (la cloud, se accesa, fermala con Ctrl-C nel suo terminale)"
+  c_green ">> fatto."
   exit 0
 }
 [ "${1:-up}" = "stop" ] && stop_all
@@ -83,7 +88,7 @@ list_ports() { ls /dev/cu.usbmodem* 2>/dev/null | sort; }
 
 # Pulizia iniziale: chiude istanze precedenti che bloccherebbero il riavvio pulito.
 cleanup_existing() {
-  c_blue ">> pulizia: chiudo eventuali istanze precedenti"
+  c_blue ">> pulizia:"
   if pgrep -f "tunslip6" >/dev/null 2>&1; then
     sudo pkill -f "tunslip6" 2>/dev/null && echo "   tunslip6 precedente chiuso"
   fi
@@ -177,26 +182,15 @@ done
 c_green "   tunnel su ($PREFIX_ADDR presente, log $LOG_TUN)"
 
 # -------------------------------------------------------------- 3) Cloud App a mano
-c_blue ">> [3/4] Cloud App — AVVIALA TU in un terminale dedicato"
+c_blue ">> [3/4] Cloud App"
 cat <<EOF
 
-  Apri un NUOVO terminale ("terminale CLI") e incolla questo comando: la cloud
-  gira in foreground (legge i comandi della CLI dallo stdin); i LOG rumorosi
-  (stdout) vanno su file, mentre le RISPOSTE dei comandi CLI (stderr) restano in
-  QUESTO terminale -> digiti e vedi la risposta qui, senza che la riga scorra:
-
       cd "$REPO_ROOT/cloud" && COAP_BIND_ADDRESS=$PREFIX_ADDR java -jar "$CLOUD_JAR" > "$LOG_CLOUD"
-
-  (NB: solo '> $LOG_CLOUD', SENZA '2>&1' — lo stderr deve restare sul terminale.)
-
-  Opzionale, in un TERZO terminale, per seguire i log di telemetria/cicli:
-
-      tail -f "$LOG_CLOUD"
 
   (COAP_BIND_ADDRESS=$PREFIX_ADDR allinea il bind CoAP al prefisso del tunnel.)
 
 EOF
-read -r -p "   Premi INVIO quando la cloud e' partita (nel tail vedi 'CoAP server' / ingest MQTT)... " _
+read -r -p "   Premi INVIO dopo l'avvio del cloud... " _
 
 # -------------------------------------------------------------------- 4) Grafana
 c_blue ">> [4/4] Grafana (Docker)"
@@ -215,39 +209,40 @@ c_green "   Docker pronto"
 c_green "   Grafana su -> http://localhost:3000 (admin/admin)"
 
 # -------------------------------------------------------------------- riepilogo
+DONGLES_LIST="$(list_ports | sed 's/^/      /')"
+[ -z "$DONGLES_LIST" ] && DONGLES_LIST="      (nessuno)"
+
 echo
 c_green "============================================================"
-c_green " Tutto pronto per la presentazione."
+c_green "                        Pronto"
 c_green "============================================================"
 cat <<EOF
 
-  I TERMINALI:
-    1) questo               -> orchestrazione (puoi chiuderlo, i servizi restano su)
-    2) "terminale CLI"      -> dove gira la cloud: SCRIVI QUI i comandi e VEDI QUI
-                               le risposte (stderr); i log scorrono solo su file
-    3) (opz.) "tail"        -> tail -f $LOG_CLOUD : telemetria, cicli, status
 
-  TELEMETRIA MQTT (tutti i topic), in un altro terminale se vuoi:
+  TELEMETRIA MQTT:
       mosquitto_sub -h ::1 -t 'community/#' -v
   LOG CLOUD (telemetria, cicli, status):
       tail -f $LOG_CLOUD
   LOG TUNNEL (rotte dei nodi):
       tail -f $LOG_TUN
 
-  CLI (scrivili nel "terminale CLI" — risposta nello stesso terminale, log su file):
+  CLI:
       set-policy <fairness|soc|reciprocity>    cambia l'ordinamento del matching
-      set-price <valore>                       pubblica community/price
       set-slot <ms>                            data rate dei nodi (2000=normale, 500=congestione)
-      set-scenario <baseline|congestion|failure>  etichetta i campioni metrics
-      set-adaptive <rate|coap|all> <on|off>    attiva/disattiva i meccanismi adattivi
-      status                                   policy + scenario + adattivi + slot
+      set-adaptive <rate|filter|all> <on|off>  attiva/disattiva i meccanismi adattivi
+      status                                   policy + adattivi + slot
       neighbors <id>                           neighbor table IPv6/RPL del nodo <id>
+
+  DONGLE CONNESSI:
+$DONGLES_LIST
+
+  Comando:
+      ls /dev/cu.usbmodem*
 
   GRAFANA:
       http://localhost:3000   (admin/admin)
       Ricorda: nel datasource MySQL imposta Session timezone = UTC (altrimenti "no data").
 
-  SPEGNERE (tunnel + mosquitto + grafana):  scripts/presentazione.sh stop
-  La cloud la fermi con Ctrl-C nel suo terminale.
+  SPEGNERE (tunnel + mosquitto + grafana + cloud):  scripts/presentazione.sh stop
 
 EOF

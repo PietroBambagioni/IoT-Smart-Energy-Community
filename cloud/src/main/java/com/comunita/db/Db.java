@@ -31,8 +31,8 @@ public final class Db implements AutoCloseable {
      * (= cons - gen, già calcolato a bordo).
      */
     private static final String INSERT_MEASUREMENT =
-            "INSERT INTO measurements (node, ts, gen, cons, net_load, soc, seq) "
-            + "VALUES (?, UTC_TIMESTAMP(), ?, ?, ?, ?, ?)";
+            "INSERT INTO measurements (node, ts, gen, cons, net_load, soc, seq, islanding) "
+            + "VALUES (?, UTC_TIMESTAMP(), ?, ?, ?, ?, ?, ?)";
 
     /*
      * Registrazione dinamica idempotente (§4.1): la stessa riga arriva da MQTT
@@ -99,6 +99,7 @@ public final class Db implements AutoCloseable {
             ps.setFloat(4, t.net);
             ps.setFloat(5, t.soc);
             ps.setInt(6, t.seq);
+            ps.setInt(7, t.ovr);
             ps.executeUpdate();
         }
     }
