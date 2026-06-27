@@ -23,7 +23,8 @@
 \contentsline {section}{\numberline {3}Valutazione sperimentale e conclusioni}{8}{section.3}%
 \contentsline {subsection}{\numberline {3.1}Metriche e metodologia}{8}{subsection.3.1}%
 \contentsline {subsection}{\numberline {3.2}Scenario 1: Congestione di rete}{8}{subsection.3.2}%
-\contentsline {paragraph}{Meccanismo adattivo 1 --- regolazione del data rate.}{8}{subsection.3.2}%
-\contentsline {paragraph}{Meccanismo adattivo 2 --- filtering/aggregazione a bordo.}{8}{subsection.3.2}%
-\contentsline {subsection}{\numberline {3.3}Dashboard Grafana}{9}{subsection.3.3}%
-\contentsline {subsection}{\numberline {3.4}Conclusioni}{10}{subsection.3.4}%
+\contentsline {paragraph}{Meccanismo adattivo 1: regolazione del data rate.}{8}{subsection.3.2}%
+\contentsline {paragraph}{Meccanismo adattivo 2: filtering/aggregazione.}{9}{figure.caption.4}%
+\contentsline {subsection}{\numberline {3.3}Scenario 2: isolamento di un nodo}{10}{subsection.3.3}%
+\contentsline {subsection}{\numberline {3.4}Dashboard Grafana}{10}{subsection.3.4}%
+\contentsline {subsection}{\numberline {3.5}Conclusioni}{11}{subsection.3.5}%

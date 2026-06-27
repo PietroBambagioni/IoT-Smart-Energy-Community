@@ -1,5 +1,3 @@
-/* node_data.h — GENERATO da data/prepare.py. Non modificare a mano. */
-/* Serie PV/consumo Ausgrid embeddata, periodo rappresentativo accelerato. */
 #ifndef NODE_DATA_H
 #define NODE_DATA_H
 
@@ -24,4 +22,4 @@ static const float cons_n5[N_SLOTS] = { 0.0780f, 0.0720f, 0.0710f, 0.0710f, 0.07
 static const float *const gen_data[N_NODES]  = { gen_n1, gen_n2, gen_n3, gen_n4, gen_n5 };
 static const float *const cons_data[N_NODES] = { cons_n1, cons_n2, cons_n3, cons_n4, cons_n5 };
 
-#endif /* NODE_DATA_H */
+#endif

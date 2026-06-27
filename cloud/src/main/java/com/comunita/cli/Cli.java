@@ -22,25 +22,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * CLI di runtime (Fase 3.5 / §10 — "input utente"). Soddisfa il requisito del
- * bando: un operatore governa il sistema mentre gira.
- *
- * Tre comandi (picocli), letti riga per riga da stdin nel processo della Cloud
- * App, così condividono gli oggetti VIVI (la stessa istanza di ControlLogic,
- * MqttIngest, Db usata dal ControlLoop) → l'effetto è immediato:
- *   - set-policy &lt;fairness|soc|reciprocity&gt;  cambia l'ordinamento del matching;
- *   - status                                  stampa policy + ultimi stati nodo (read-only).
- *
- * Ogni riga è parsata da una nuova CommandLine(this): picocli gestisce parsing,
- * conversione tipi e messaggi d'errore in modo uniforme.
- *
- * Tutto l'output utente della CLI (risposte dei comandi, help, errori di parsing)
- * va su <b>stderr</b>, non su stdout: così quando la Cloud App gira con stdout
- * rediretto su file (i log rumorosi di telemetria/cicli) e stderr lasciato sul
- * terminale, l'operatore digita i comandi e ne vede la risposta NELLO STESSO
- * terminale, senza che la riga venga sommersa dai log.
- */
 @Command(name = "comunita", subcommands = {Cli.SetPolicy.class, Cli.SetSlot.class,
         Cli.SetAdaptive.class, Cli.Status.class, Cli.Neighbors.class})
 public final class Cli {
@@ -64,7 +45,6 @@ public final class Cli {
         this.run = run;
     }
 
-    /** Loop interattivo: legge stdin e dispatcha ogni riga ai sottocomandi. */
     public void loop() {
         printHelp();
         try (BufferedReader br = new BufferedReader(
@@ -83,9 +63,7 @@ public final class Cli {
                     printHelp();
                     continue;
                 }
-                // picocli fa parsing + conversione + errori uniformi per ogni riga.
-                // out/err entrambi su stderr: anche help e messaggi d'errore di
-                // picocli restano sul terminale della CLI (stdout = log su file).
+
                 PrintWriter w = new PrintWriter(System.err, true);
                 new CommandLine(this).setOut(w).setErr(w).execute(line.split("\\s+"));
             }
@@ -100,7 +78,6 @@ public final class Cli {
                 + "status | neighbors <id> | help | quit");
     }
 
-    /* ------------------------------------------------------------------ */
     @Command(name = "set-policy", description = "Cambia la policy di priorità del matching (live).")
     static final class SetPolicy implements Runnable {
         @ParentCommand
@@ -121,9 +98,8 @@ public final class Cli {
         }
     }
 
-    /* ------------------------------------------------------------------ */
     @Command(name = "set-slot",
-             description = "Cambia lo slot di telemetria dei nodi in ms (Fase 4: congestione). Default 2000.")
+             description = "Cambia lo slot di telemetria dei nodi in ms. Default 2000.")
     static final class SetSlot implements Runnable {
         @ParentCommand
         Cli parent;
@@ -138,7 +114,7 @@ public final class Cli {
             }
             try {
                 parent.mqtt.publishSlot(slotMs);
-                parent.run.setCommandedSlotMs(slotMs);   // l'adattivo #1 sa cosa ripristinare
+                parent.run.setCommandedSlotMs(slotMs);
                 System.err.println("slot -> " + slotMs + " ms (broadcast community/slot)");
             } catch (Exception e) {
                 System.err.println("publish slot fallito: " + e.getMessage());
@@ -146,9 +122,8 @@ public final class Cli {
         }
     }
 
-    /* ------------------------------------------------------------------ */
     @Command(name = "set-adaptive",
-             description = "Attiva/disattiva un meccanismo adattivo (Fase 4, confronto con/senza): "
+             description = "Attiva/disattiva un meccanismo adattivo (confronto con/senza): "
                      + "<rate|filter|all> <on|off>.")
     static final class SetAdaptive implements Runnable {
         @ParentCommand
@@ -188,7 +163,6 @@ public final class Cli {
         }
     }
 
-    /* ------------------------------------------------------------------ */
     @Command(name = "status", description = "Stato corrente: policy + ultimi stati nodo (read-only).")
     static final class Status implements Runnable {
         @ParentCommand
@@ -216,7 +190,6 @@ public final class Cli {
         }
     }
 
-    /* ------------------------------------------------------------------ */
     @Command(name = "neighbors",
              description = "Stampa la neighbor table di un nodo (CoAP GET /neighbors).")
     static final class Neighbors implements Runnable {
@@ -233,9 +206,7 @@ public final class Cli {
                         + " non registrato (nessun indirizzo CoAP noto)");
                 return;
             }
-            // CoAP GET diretto al nodo: il nodo riporta indirizzo e stato NDP di ogni
-            // vicino; l'id assegnato dalla cloud lo annotiamo qui
-            // (il nodo conosce gli indirizzi, non gli id) via reverse-lookup per IID.
+
             String table = parent.coap.getNeighbors(ip);
             if (table == null) {
                 System.err.println("neighbors: nessuna risposta dal nodo " + node);

@@ -1,13 +1,3 @@
-/*
- * res-neighbors.c — risorsa CoAP /neighbors (diagnostica).
- * GET: serializza la neighbor table IPv6/RPL del nodo, una riga per vicino:
- *   <indirizzo> <stato>
- * dove <stato> e' lo stato NDP (REACHABLE/STALE/...). L'id logico assegnato
- * dalla cloud NON e' noto al nodo (la
- * cloud lo assegna per IID al POST /registry): lo annota la cloud lato CLI
- * risolvendo l'indirizzo del vicino. Risorsa di sola lettura, self-contained
- * (non tocca lo stato prosumer). Tabella piccola (pochi vicini) -> sta in un blocco.
- */
 #include "contiki.h"
 #include "coap-engine.h"
 #include "net/ipv6/uip-ds6-nbr.h"
@@ -55,7 +45,7 @@ res_get_handler(coap_message_t *request, coap_message_t *response,
     n = snprintf((char *)buffer + pos, preferred_size - pos,
                  "%s %s\n", addr, state_str(nbr->state));
     if(n <= 0 || pos + n >= preferred_size) {
-      break;   /* buffer pieno: tronca (tabella piccola, niente blockwise) */
+      break;
     }
     pos += n;
   }

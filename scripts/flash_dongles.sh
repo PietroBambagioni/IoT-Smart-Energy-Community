@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-#
-# flash_dongles.sh — flasha in un colpo solo TUTTI i dongle nRF52840 attualmente
-# in modalita' bootloader DFU. Metodo lab Righetti: TARGET=nrf52840 BOARD=dongle,
-# flashing via `nrfutil` (`make <prog>.dfu-upload`).
-#
-# Un dongle e' flashabile SOLO se in bootloader DFU (LED rosso che pulsa): premi il
-# tasto RESET (SW2) su tutti i dongle del ruolo voluto PRIMA di lanciare lo script.
-# Lo script rileva i dongle in "Open DFU Bootloader" e li flasha tutti con lo stesso
-# firmware. E' ri-eseguibile: se qualche dongle e' uscito dal bootloader (timeout),
-# ripremi RESET su quelli e rilancia — flashera' solo quelli tornati in DFU.
-#
-# Uso:
-#   scripts/flash_dongles.sh                 # ruolo = prosumer (default)
-#   scripts/flash_dongles.sh prosumer        # idem
-#   scripts/flash_dongles.sh border-router   # flasha i DFU come border router
-#   scripts/flash_dongles.sh --no-build ...  # salta la compilazione
-#
-# Tipico:
-#   1) metti in DFU il dongle BR  -> scripts/flash_dongles.sh border-router
-#   2) metti in DFU i 5 prosumer  -> scripts/flash_dongles.sh prosumer
-#
-# Override: CONTIKI=/path/to/contiki-ng (default ~/contiki-ng)
 
 set -euo pipefail
 
@@ -45,7 +23,6 @@ done
 
 command -v nrfutil >/dev/null 2>&1 || { echo "ERRORE: nrfutil non trovato (brew install --cask nrfutil; nrfutil install nrf5sdk-tools)"; exit 1; }
 
-# Elenca i serial USB dei dongle in "Open DFU Bootloader" (ordine = file order ioreg).
 dfu_serials() {
   ioreg -p IOUSB -l -w0 2>/dev/null | awk '
     /"USB Product Name" = "Open DFU Bootloader"/ { want=1; next }
@@ -53,7 +30,6 @@ dfu_serials() {
   | sed -E 's/.*= "([^"]+)".*/\1/'
 }
 
-# /dev/cu.usbmodem per un dato serial di bootloader (la porta = cu.usbmodem<serial>+iface).
 port_for_serial() {
   local s="$1" p
   for p in /dev/cu.usbmodem${s}*; do
@@ -62,7 +38,6 @@ port_for_serial() {
   return 1
 }
 
-# 1) Build del firmware del ruolo scelto (una volta; make e' no-op se gia' aggiornato).
 if [ "$BUILD" -eq 1 ]; then
   if [ "$ROLE" = "prosumer" ]; then
     echo ">> build prosumer ($TARGET/$BOARD)"
@@ -73,7 +48,6 @@ if [ "$BUILD" -eq 1 ]; then
   fi
 fi
 
-# 2) Raccogli i dongle in DFU.
 SERIALS=()
 while IFS= read -r s; do
   [ -n "$s" ] && SERIALS+=("$s")
@@ -91,7 +65,6 @@ fi
 
 echo ">> ${#SERIALS[@]} dongle in DFU -> flash come '$ROLE'"
 
-# 3) Flasha ciascun dongle in DFU.
 OK=0; FAIL=0; FAILED_PORTS=""
 for s in "${SERIALS[@]}"; do
   if ! PORT="$(port_for_serial "$s")"; then

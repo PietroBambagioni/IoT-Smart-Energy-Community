@@ -1,18 +1,4 @@
-/* model.h - classificatore ML di bordo (Fase 3.6).
- * Generato da ml/export_model.py via emlearn (come LAB 02 Vallati) - NON modificare a mano.
- * Dataset: Ausgrid Solar home electricity data (CC BY 3.0 AU).
- * Modello: DecisionTree max_depth=4; feature ['lag1', 'lag48', 'roll6', 'hour'] (in QUEST'ordine).
- * Accuratezza test: albero=0.855 (baseline lag48=0.851).
- * Inferenza: int32_t energy_model_predict(const float *features, int32_t n)
- *   -> 0=surplus, 1=neutro, 2=deficit.
- */
-
-
-
-    // !!! This file is generated using emlearn !!!
-
     #include <stdint.h>
-    
 
 static inline int32_t energy_model_tree_0(const float *features, int32_t features_length) {
           if (features[0] < -0.124500f) {
@@ -77,7 +63,6 @@ static inline int32_t energy_model_tree_0(const float *features, int32_t feature
               }
           }
         }
-        
 
 int32_t energy_model_predict(const float *features, int32_t features_length) {
 
@@ -85,7 +70,7 @@ int32_t energy_model_predict(const float *features, int32_t features_length) {
         int32_t _class = -1;
 
         _class = energy_model_tree_0(features, features_length); votes[_class] += 1;
-    
+
         int32_t most_voted_class = -1;
         int32_t most_voted_votes = 0;
         for (int32_t i=0; i<3; i++) {
@@ -97,7 +82,6 @@ int32_t energy_model_predict(const float *features, int32_t features_length) {
         }
         return most_voted_class;
     }
-    
 
 int energy_model_predict_proba(const float *features, int32_t features_length, float *out, int out_length) {
 
@@ -108,11 +92,9 @@ int energy_model_predict_proba(const float *features, int32_t features_length, f
         }
 
         _class = energy_model_tree_0(features, features_length); out[_class] += 1.0f;
-    
-        // compute mean
+
         for (int i=0; i<out_length; i++) {
             out[i] = out[i] / 1;
         }
         return 0;
     }
-    

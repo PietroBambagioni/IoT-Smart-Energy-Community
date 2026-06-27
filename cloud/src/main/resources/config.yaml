@@ -1,20 +1,15 @@
-# Configurazione runtime della Cloud App (§2 del piano).
-
 mqtt:
-  broker: "tcp://[::1]:1883"   # Mosquitto sull'host (listener IPv6 ::): da host usa ::1, NON fd00::1 (lato-tun, per il mote) né localhost (→IPv4, rifiutato)
+  broker: "tcp://[::1]:1883"
   client_id: "comunita-cloud"
   topics:
     registry: "community/registry"
-    telemetry: "community/+/telemetry"   # wildcard per nodo
+    telemetry: "community/+/telemetry"
 
 coap:
-  # CoapServer Californium legato all'indirizzo IPv6 lato tun (raggiungibile dai nodi).
-  # NB: gli script demo (demo_up.sh/demo_services.sh) usano il prefisso fd11::/64 di
-  # default e sovrascrivono questo valore via env COAP_BIND_ADDRESS=fd11::1 (Config.strEnv).
   bind_address: "fd00::1"
   port: 5683
   registry_path: "/registry"
-  node_prefix: "fd00::"      # legacy/Cooja: nodo N -> <prefix>20N:N:N:N. Su dongle l'indirizzo è REALE (EUI-64), appreso da NodeAddressRegistry → questo prefisso non serve più per il PUT /source
+  node_prefix: "fd00::"
 
 db:
   jdbc_url: "jdbc:mysql://localhost:3306/comunita"
@@ -23,14 +18,14 @@ db:
   pool_size: 4
 
 control:
-  policy: "FAIRNESS"        # FAIRNESS | RECIPROCITY | SOC
+  policy: "FAIRNESS"
   loop_period_s: 5
-  stale_timeout_s: 25       # > 2x(FILTER_MAX_SILENCE x slot) + 1 ciclo watchdog: i nodi filtrati (telemetria rada) non escono dal matching. Separato da metrics.fail_timeout_s (rilevamento guasto, reattivo)
+  stale_timeout_s: 25
 
-metrics:                    # Fase 4 — campionamento metriche stress test
-  period_s: 10              # finestra: ogni N s una riga in `metrics`
-  fail_timeout_s: 15        # nodo silente da > questo => FAILED (rilevamento guasto)
-  sat_pdr: 0.85             # PDR sotto cui la rete è "satura"
-  sat_windows: 3            # finestre sature consecutive prima di adattarsi (3*period_s = durata visibile su Grafana)
+metrics:
+  period_s: 10
+  fail_timeout_s: 15
+  sat_pdr: 0.85
+  sat_windows: 3
 
-codec: "JSON"               # JSON | CBOR (leva adattiva)
+codec: "JSON"

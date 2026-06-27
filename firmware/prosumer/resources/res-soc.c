@@ -1,7 +1,3 @@
-/*
- * res-soc.c — risorsa CoAP /soc (Fase 2.1).
- * GET: stato di carica della batteria in [0..1] (placeholder finche' Fase 3).
- */
 #include "contiki.h"
 #include "coap-engine.h"
 #include <string.h>

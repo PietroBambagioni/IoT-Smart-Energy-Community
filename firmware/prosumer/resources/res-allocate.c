@@ -1,8 +1,3 @@
-/*
- * res-allocate.c — risorsa CoAP /allocate (Fase 2.2).
- * POST (CON): richiesta/conferma di scambio energia.
- * Body form-encoded (stile lab, parametri POST):  from=<id>&to=<id>&amount=<kWh>
- */
 #include "contiki.h"
 #include "coap-engine.h"
 #include <string.h>
@@ -13,10 +8,10 @@ static void res_post_handler(coap_message_t *request, coap_message_t *response,
 
 RESOURCE(res_allocate,
          "title=\"Allocate energy\";rt=\"control\"",
-         NULL,             /* GET    */
-         res_post_handler, /* POST   */
-         NULL,             /* PUT    */
-         NULL);            /* DELETE */
+         NULL,
+         res_post_handler,
+         NULL,
+         NULL);
 
 static void
 res_post_handler(coap_message_t *request, coap_message_t *response,
@@ -25,8 +20,6 @@ res_post_handler(coap_message_t *request, coap_message_t *response,
   const char *from = NULL, *to = NULL, *amount = NULL;
   char fb[8] = {0}, tb[8] = {0}, ab[12] = {0};
 
-  /* Islanding (bottone): il nodo è isolato da comunità/rete → non accetta scambi.
-   * 5.03 = temporaneamente non disponibile (come res-source.c). */
   if(prosumer_override_active()) {
     coap_set_status_code(response, SERVICE_UNAVAILABLE_5_03);
     return;

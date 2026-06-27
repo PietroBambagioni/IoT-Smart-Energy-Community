@@ -1,32 +1,4 @@
 #!/usr/bin/env bash
-#
-# presentazione.sh — porta su lo stack host per la DEMO/PRESENTAZIONE, SENZA flashare
-# i dongle e SENZA avviare la cloud in background (la vuoi in un terminale dedicato,
-# cosi' vedi i log e ci scrivi i comandi della CLI).
-#
-# Sequenza:
-#   1) pulizia + check che mosquitto / tunslip6 / cloud NON siano gia' su
-#   2) Mosquitto (listener IPv6 esplicito)
-#   3) tunnel tunslip6 -> crea fd11::1 sull'host (richiede il BR gia' flashato e collegato)
-#   4) STAMPA il comando per avviare la Cloud App a mano (terminale dedicato) e
-#      aspetta INVIO di conferma quando l'hai fatta partire
-#   5) verifica che Docker sia avviato (lo apre se serve) e fa partire Grafana
-#   6) stampa i comandi utili (telemetria MQTT, log cloud, CLI, URL Grafana)
-#
-# I dongle devono essere GIA' programmati e accesi (questo script NON flasha). Il
-# border router deve essere gia' flashato e collegato via USB; la porta e' autodetect
-# (unico /dev/cu.usbmodem*), altrimenti passala con BR_PORT=/dev/cu.usbmodemXXXX
-#
-# Mosquitto/tunnel/Grafana restano accesi dopo l'uscita (log/PID in /tmp/community-demo/).
-# La cloud la fermi tu (Ctrl-C nel suo terminale). Per spegnere il resto:
-#   scripts/presentazione.sh stop
-#
-# Uso:
-#   scripts/presentazione.sh            # avvia mosquitto + tunnel + grafana (cloud a mano)
-#   scripts/presentazione.sh stop       # ferma mosquitto + tunnel + grafana
-#   BR_PORT=/dev/cu.usbmodem0010 scripts/presentazione.sh   # porta BR esplicita
-#
-# Override: CONTIKI=/path/to/contiki-ng (default ~/contiki-ng), PREFIX=fd00::1/64
 
 set -uo pipefail
 
@@ -35,10 +7,8 @@ CONTIKI="${CONTIKI:-$HOME/contiki-ng}"
 CLOUD_JAR="$REPO_ROOT/cloud/target/cloud-0.1.0.jar"
 TUNSLIP="$CONTIKI/tools/serial-io/tunslip6"
 GRAFANA_DIR="$REPO_ROOT/grafana"
-# Prefisso del tunnel. Default fd11::/64 (molte LAN usano gia' fd00::/64 -> collisione).
-# Deve combaciare col CLOUD_HOST con cui i dongle sono stati flashati.
 PREFIX="${PREFIX:-fd11::1/64}"
-PREFIX_ADDR="${PREFIX%%/*}"   # fd11::1 (senza /64)
+PREFIX_ADDR="${PREFIX%%/*}"
 
 RUN_DIR="/tmp/community-demo"
 PID_MOSQ="$RUN_DIR/mosquitto.pid"
@@ -55,12 +25,8 @@ c_green() { printf '\033[1;32m%s\033[0m\n' "$*"; }
 c_red()   { printf '\033[1;31m%s\033[0m\n' "$*" >&2; }
 die()     { c_red "ERRORE: $*"; exit 1; }
 
-# ---------------------------------------------------------------------------- stop
 stop_all() {
   c_blue ">> stop: spengo tunnel, mosquitto, grafana, cloud"
-  # Robusto come cleanup_existing: uccido per pattern, non per PID file (che possono
-  # mancare se i servizi sono stati avviati da una run precedente). tunslip6 gira
-  # come root -> serve sudo, lo chiedo solo se c'e' davvero un tunnel da fermare.
   if pgrep -f "tunslip6 -s" >/dev/null 2>&1; then
     sudo -v && sudo pkill -f "tunslip6" && echo "   tunnel fermato" \
       || c_red "   tunnel: kill fallito (sudo negato?)"
@@ -86,7 +52,6 @@ stop_all() {
 
 list_ports() { ls /dev/cu.usbmodem* 2>/dev/null | sort; }
 
-# Pulizia iniziale: chiude istanze precedenti che bloccherebbero il riavvio pulito.
 cleanup_existing() {
   c_blue ">> pulizia:"
   if pgrep -f "tunslip6" >/dev/null 2>&1; then
@@ -95,7 +60,6 @@ cleanup_existing() {
   if pgrep -f "mosquitto.*mosq-iot" >/dev/null 2>&1; then
     pkill -f "mosquitto.*mosq-iot" 2>/dev/null && echo "   mosquitto (demo) precedente chiuso"
   fi
-  # Una cloud orfana tiene [fd11::1]:5683: il nuovo bind del tuo terminale fallirebbe.
   if pgrep -f "cloud-0.1.0.jar" >/dev/null 2>&1; then
     pkill -f "cloud-0.1.0.jar" 2>/dev/null && echo "   cloud precedente chiusa"
   fi
@@ -103,13 +67,10 @@ cleanup_existing() {
   sleep 1
 }
 
-# ---------------------------------------------------------------------- pre-flight
 c_blue ">> pre-flight"
 command -v mosquitto >/dev/null 2>&1 || die "mosquitto non trovato (brew install mosquitto)"
 command -v java      >/dev/null 2>&1 || die "java non trovato (serve JDK 17)"
 command -v docker    >/dev/null 2>&1 || die "docker non trovato (serve Docker Desktop per Grafana)"
-# MySQL: la cloud lo richiede (db 'comunita'). Se e' giu' provo ad avviarlo
-# (brew services, poi mysql.server come fallback).
 if ! pgrep -x mysqld >/dev/null 2>&1; then
   c_blue ">> MySQL non in esecuzione -> provo ad avviarlo"
   if command -v brew >/dev/null 2>&1 && brew services start mysql >/dev/null 2>&1; then
@@ -126,19 +87,16 @@ if ! pgrep -x mysqld >/dev/null 2>&1; then
     || c_red "   ATTENZIONE: non sono riuscito ad avviare MySQL — avvialo a mano prima della cloud (db 'comunita')."
 fi
 
-# Cloud jar: builda se manca (cosi' il comando da incollare punta a un jar esistente).
 if [ ! -f "$CLOUD_JAR" ]; then
   c_blue ">> jar cloud assente -> mvn package"
   ( cd "$REPO_ROOT/cloud" && mvn -q package ) || die "build cloud fallita"
 fi
 
-# tunslip6: builda se manca.
 if [ ! -x "$TUNSLIP" ]; then
   c_blue ">> tunslip6 assente -> build"
   make -C "$CONTIKI/tools/serial-io" tunslip6 >/dev/null || die "build tunslip6 fallita"
 fi
 
-# Porta del border router: esplicita (BR_PORT) o autodetect.
 if [ -z "${BR_PORT:-}" ]; then
   _ports=()
   while IFS= read -r p; do [ -n "$p" ] && _ports+=("$p"); done < <(list_ports)
@@ -151,13 +109,11 @@ if [ -z "${BR_PORT:-}" ]; then
 fi
 [ -e "$BR_PORT" ] || die "porta del BR non esistente: $BR_PORT"
 
-# Credenziali sudo in anticipo (il tunnel gira come root).
 c_blue ">> il tunnel richiede sudo: inserisci la password ora (resta in cache)"
 sudo -v || die "sudo non concesso"
 
 cleanup_existing
 
-# ----------------------------------------------------------------- 1) Mosquitto
 c_blue ">> [1/4] Mosquitto"
 printf 'listener 1883 ::\nallow_anonymous true\n' > "$MOSQ_CONF"
 nohup mosquitto -v -c "$MOSQ_CONF" > "$LOG_MOSQ" 2>&1 &
@@ -166,7 +122,6 @@ sleep 1
 kill -0 "$(cat "$PID_MOSQ")" 2>/dev/null || die "mosquitto non parte (vedi $LOG_MOSQ)"
 c_green "   acceso (pid $(cat "$PID_MOSQ"), log $LOG_MOSQ)"
 
-# ------------------------------------------------------------------ 2) tunnel SLIP
 c_blue ">> [2/4] Tunnel (tunslip6 $PREFIX su $BR_PORT)"
 sudo nohup "$TUNSLIP" -s "$BR_PORT" "$PREFIX" > "$LOG_TUN" 2>&1 &
 sleep 1
@@ -181,7 +136,6 @@ done
 [ "$up" -eq 1 ] || { tail -n 20 "$LOG_TUN" >&2; die "$PREFIX_ADDR non comparso (collisione prefisso? BR non collegato/flashato? porta sbagliata? vedi $LOG_TUN)"; }
 c_green "   tunnel su ($PREFIX_ADDR presente, log $LOG_TUN)"
 
-# -------------------------------------------------------------- 3) Cloud App a mano
 c_blue ">> [3/4] Cloud App"
 cat <<EOF
 
@@ -192,7 +146,6 @@ cat <<EOF
 EOF
 read -r -p "   Premi INVIO dopo l'avvio del cloud... " _
 
-# -------------------------------------------------------------------- 4) Grafana
 c_blue ">> [4/4] Grafana (Docker)"
 if ! docker info >/dev/null 2>&1; then
   c_blue "   Docker non in esecuzione -> avvio Docker Desktop..."
@@ -208,7 +161,6 @@ c_green "   Docker pronto"
 ( cd "$GRAFANA_DIR" && docker compose up -d ) || die "avvio Grafana fallito"
 c_green "   Grafana su -> http://localhost:3000 (admin/admin)"
 
-# -------------------------------------------------------------------- riepilogo
 DONGLES_LIST="$(list_ports | sed 's/^/      /')"
 [ -z "$DONGLES_LIST" ] && DONGLES_LIST="      (nessuno)"
 
@@ -217,7 +169,6 @@ c_green "============================================================"
 c_green "                        Pronto"
 c_green "============================================================"
 cat <<EOF
-
 
   TELEMETRIA MQTT:
       mosquitto_sub -h ::1 -t 'community/#' -v

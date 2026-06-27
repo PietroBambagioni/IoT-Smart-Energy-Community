@@ -60,11 +60,10 @@ l'applicazione cloud emette un \emph{broadcast} su \texttt{community/slot} con
 payload \texttt{\{"slot\_ms":N\}}: tutti i nodi che ricevono il messaggio
 iniziano a pubblicare la propria telemetria più frequentemente (di default
 $2$~s, con un \emph{minimo} di $100$~ms). Senza adattamento ci si attende che i
-messaggi/secondo crescano fortemente --- anche se in pratica ciò è limitato
-dalle collisioni, che impediscono ad alcuni pacchetti di raggiungere il cloud
---- che il PDR cali e che la latenza dell'handshake CoAP aumenti.
+messaggi/secondo crescano fortemente, anche se in pratica ciò è limitato
+dalle collisioni, che impediscono ad alcuni pacchetti di raggiungere il cloud, che il PDR cali e che la latenza dell'handshake CoAP aumenti.
 
-\paragraph{Meccanismo adattivo 1 --- regolazione del data rate.} Quando la
+\paragraph{Meccanismo adattivo 1: regolazione del data rate.} Quando la
 saturazione è sostenuta, il cloud \textbf{imposta automaticamente lo slot al
 valore di default} (broadcast su \texttt{community/slot}): i nodi così rallentano
 le loro pubblicazioni, il numero di messaggi sul canale scende e il PDR recupera.
@@ -75,7 +74,7 @@ le loro pubblicazioni, il numero di messaggi sul canale scende e il PDR recupera
   \caption{senza adattamento}
 \end{figure}
 
-\paragraph{Meccanismo adattivo 2 --- filtering/aggregazione.} L'applicazione
+\paragraph{Meccanismo adattivo 2: filtering/aggregazione.} L'applicazione
 cloud invia \texttt{community/filter} \texttt{\{"on":1\}} e ogni nodo applica il
 filtraggio direttamente a bordo, con tre azioni: (a) \emph{send-on-delta} ---
 salta lo slot di pubblicazione se il \texttt{net} è variato meno di $50$~Wh

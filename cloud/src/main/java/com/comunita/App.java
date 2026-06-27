@@ -27,20 +27,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Entry point della Cloud App (§2, §1.2 del piano).
- *
- * Fase 1.6: ingest MQTT (Paho) → telemetria in MySQL.
- * Fase 2.6: registrazione dinamica su entrambi i canali → directory `devices`:
- *   - MqttIngest sottoscrive anche community/registry;
- *   - CoapServer Californium espone /registry (RegistryResource) legato
- *     all'indirizzo IPv6 lato tun (config coap.bind_address), raggiungibile dai nodi.
- * Control logic e CLI arrivano in Fase 3.
- *
- * Prerequisiti runtime: Mosquitto attivo (listener su 1883), MySQL con lo schema
- * applicato (`db/schema.sql`, task 0.4) e il tunnel tunslip6 up (per il CoAP dai
- * nodi). Config in resources/config.yaml.
- */
 public final class App {
 
     private App() {
@@ -62,8 +48,6 @@ public final class App {
                 cfg.str("mqtt", "topics", "registry"),
                 db);
 
-        // Fase 4 (stress test): stato runtime (scenario/adaptive, da CLI) + collettore
-        // di metriche (PDR/#msg dalla telemetria, latenza dai CoAP CON, rilevamento guasti).
         RunState run = new RunState();
         MetricsCollector metrics = new MetricsCollector(
                 db, run, ingest,
@@ -74,9 +58,6 @@ public final class App {
         ingest.setMetrics(metrics);
         ingest.start();
 
-        // Fase 3: directory in-memory id-nodo → indirizzo IPv6 reale, appresa dalla
-        // registrazione CoAP; serve a dire al richiedente l'indirizzo del donatore e
-        // per il PUT /source. + allocatore idempotente che assegna l'id ai nodi.
         NodeAddressRegistry addresses = new NodeAddressRegistry();
         IdAllocator allocator = new IdAllocator();
 
@@ -85,11 +66,10 @@ public final class App {
                 cfg.integer("coap", "port"),
                 db, addresses, allocator);
 
-        // Fase 3.7: ciclo closed-loop misura→matching→attuazione→persistenza.
         ControlLogic logic = new ControlLogic();
         logic.setPolicy(Policy.valueOf(cfg.str("control", "policy")));
         CommandClient commandClient = new CommandClient();
-        commandClient.setMetrics(metrics);   // Fase 4: latenza dei CoAP CON
+        commandClient.setMetrics(metrics);
         Dispatcher dispatcher = new Dispatcher(
                 ingest, commandClient, addresses);
         ControlLoop loop = new ControlLoop(
@@ -99,7 +79,7 @@ public final class App {
         int metricsPeriod = cfg.integer("metrics", "period_s");
         ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
         scheduler.scheduleAtFixedRate(loop, period, period, TimeUnit.SECONDS);
-        // Flush periodico delle metriche su `metrics` (Fase 4).
+
         scheduler.scheduleAtFixedRate(metrics::flush, metricsPeriod, metricsPeriod, TimeUnit.SECONDS);
 
         CountDownLatch shutdown = new CountDownLatch(1);
@@ -108,16 +88,13 @@ public final class App {
             try {
                 ingest.stop();
             } catch (Exception ignored) {
-                // best effort in chiusura
+
             }
             coap.destroy();
             db.close();
             shutdown.countDown();
         }));
 
-        // Fase 3.5: CLI interattiva su stdin (set-policy / set-slot / status).
-        // Gira su un thread daemon e condivide gli oggetti vivi (ControlLogic,
-        // MqttIngest, Db) → i comandi hanno effetto immediato sul control loop.
         Cli cli = new Cli(logic, ingest, db, cfg.integer("control", "stale_timeout_s"),
                 addresses, commandClient, run);
         Thread cliThread = new Thread(cli::loop, "cli");
@@ -129,16 +106,11 @@ public final class App {
         shutdown.await();
     }
 
-    /* CoapServer Californium legato all'indirizzo IPv6 lato tun (§1.3): solo così
-     * i nodi raggiungono /registry. Endpoint esplicito sull'address configurato
-     * invece del bind di default su tutte le interfacce. */
     private static CoapServer startCoapServer(String bindAddr, int port, Db db,
                                               NodeAddressRegistry addresses,
                                               IdAllocator allocator)
             throws Exception {
-        // Californium 3.x registra i moduli di configurazione via inizializzatori
-        // statici: vanno forzati prima di getStandard(), altrimenti la config e' vuota
-        // -> IllegalStateException "Configuration contains no definitions!".
+
         CoapConfig.register();
         UdpConfig.register();
         Configuration coapCfg = Configuration.getStandard();

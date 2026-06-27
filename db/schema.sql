@@ -1,12 +1,8 @@
--- db/schema.sql — DDL Comunità Energetica P2P (§4.4 del piano)
--- MySQL 8. Applicare con: mysql -u <user> -p < db/schema.sql
--- 4 tabelle: devices, measurements, actuators, metrics.
-
 CREATE TABLE IF NOT EXISTS devices (
   id            INT PRIMARY KEY,
-  type          VARCHAR(32),         -- prosumer / sensor / actuator
-  protocol      VARCHAR(16),         -- mqtt / coap / both
-  resource      VARCHAR(64),         -- topic o path CoAP
+  type          VARCHAR(32),
+  protocol      VARCHAR(16),
+  resource      VARCHAR(64),
   cap_kwp       FLOAT,
   registered_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -14,20 +10,20 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE TABLE IF NOT EXISTS measurements (
   id        BIGINT AUTO_INCREMENT PRIMARY KEY,
   node      INT,
-  ts        DATETIME,                -- UTC, ora di arrivo lato cloud (UTC_TIMESTAMP()); UTC per Grafana
-  gen       FLOAT,                   -- generazione PV (GG)
-  cons      FLOAT,                   -- consumo (GC+CL)
-  net_load  FLOAT,                   -- cons - gen
-  soc       FLOAT,                   -- livello batteria
-  seq       INT,                     -- per il PDR
-  islanding TINYINT DEFAULT 0,       -- 1 = nodo in islanding (bottone): isolato su PV+batteria
+  ts        DATETIME,
+  gen       FLOAT,
+  cons      FLOAT,
+  net_load  FLOAT,
+  soc       FLOAT,
+  seq       INT,
+  islanding TINYINT DEFAULT 0,
   INDEX (node, ts)
 );
 
 CREATE TABLE IF NOT EXISTS actuators (
   node          INT,
-  source        VARCHAR(16),         -- grid / community / battery
-  led           VARCHAR(16),         -- colore/stato LED corrente
+  source        VARCHAR(16),
+  led           VARCHAR(16),
   last_cmd      VARCHAR(64),
   updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (node)
@@ -36,17 +32,17 @@ CREATE TABLE IF NOT EXISTS actuators (
 CREATE TABLE IF NOT EXISTS metrics (
   id          BIGINT AUTO_INCREMENT PRIMARY KEY,
   ts          DATETIME,
-  scenario    VARCHAR(32),           -- baseline / congestion / failure
-  adaptive    BOOLEAN,               -- con/senza adattamento (= rate OR coap, compat)
-  adaptive_rate BOOLEAN,             -- adattivo #1 (auto-revert data rate) attivo
-  adaptive_coap BOOLEAN,             -- adattivo #2 (negoziazione CON->NON) attivo
-  latency_ms  FLOAT,                 -- RTT CoAP CON medio nel campione
-  pdr         FLOAT,                 -- PDR seq-based: ricevuti/(ricevuti+persi dai gap seq) = consegna reale del canale
-  msg_rate    FLOAT,                 -- messaggi/sec ricevuti (cattura throttle/filter: meno messaggi)
-  self_cons   FLOAT,                 -- self-consumption comunità
-  grid_import FLOAT,                 -- import dalla rete
-  neg_tx      INT,                   -- Fase 4: messaggi CoAP di negoziazione (finestra)
-  neg_ok      INT,                   -- Fase 4: allocazioni riuscite (finestra)
-  avg_bytes   FLOAT,                 -- Fase 4 (adattivo #2 filtering): byte medi/telemetria
+  scenario    VARCHAR(32),
+  adaptive    BOOLEAN,
+  adaptive_rate BOOLEAN,
+  adaptive_coap BOOLEAN,
+  latency_ms  FLOAT,
+  pdr         FLOAT,
+  msg_rate    FLOAT,
+  self_cons   FLOAT,
+  grid_import FLOAT,
+  neg_tx      INT,
+  neg_ok      INT,
+  avg_bytes   FLOAT,
   INDEX (scenario, adaptive, ts)
 );

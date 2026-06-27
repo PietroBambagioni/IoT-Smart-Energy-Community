@@ -366,36 +366,53 @@ INPUT .\chapters\c.tex
 INPUT .\chapters\c.tex
 INPUT .\chapters\c.tex
 INPUT chapters\c.tex
+INPUT .\images\grafana\congestione_rate\Rate_PDR.png
+INPUT .\images\grafana\congestione_rate\Rate_PDR.png
+INPUT .\images\grafana\congestione_rate\Rate_PDR.png
+INPUT .\images\grafana\congestione_rate\Rate_PDR.png
+INPUT .\images\grafana\congestione_rate\Rate_PDR.png
+INPUT .\images\grafana\congestione_rate\Rate_PDR.png
+INPUT .\images\grafana\congestione_rate\Rate_PDR.png
+INPUT .\images\grafana\congestione_filtering\Filtering_byte_payload.png
+INPUT .\images\grafana\congestione_filtering\Filtering_byte_payload.png
+INPUT .\images\grafana\congestione_filtering\Filtering_byte_payload.png
+INPUT .\images\grafana\congestione_filtering\Filtering_byte_payload.png
+INPUT .\images\grafana\congestione_filtering\Filtering_byte_payload.png
+INPUT .\images\grafana\congestione_filtering\Filtering_byte_payload.png
+INPUT .\images\grafana\congestione_filtering\Filtering_byte_payload.png
 INPUT C:\Program Files\MiKTeX\fonts\tfm\public\amsfonts\cmextra\cmex7.tfm
 INPUT C:\Program Files\MiKTeX\fonts\tfm\public\amsfonts\symbols\msam10.tfm
 INPUT C:\Program Files\MiKTeX\fonts\tfm\public\amsfonts\symbols\msam7.tfm
 INPUT C:\Program Files\MiKTeX\fonts\tfm\public\amsfonts\symbols\msbm10.tfm
 INPUT C:\Program Files\MiKTeX\fonts\tfm\public\amsfonts\symbols\msbm7.tfm
 INPUT C:\Program Files\MiKTeX\fonts\tfm\jknappen\ec\ecbx1000.tfm
-INPUT .\images\grafana\congestione\Congestion_riepilogo.png
-INPUT .\images\grafana\congestione\Congestion_riepilogo.png
-INPUT .\images\grafana\congestione\Congestion_riepilogo.png
-INPUT .\images\grafana\congestione\Congestion_riepilogo.png
-INPUT .\images\grafana\congestione\Congestion_riepilogo.png
-INPUT .\images\grafana\congestione\Congestion_riepilogo.png
-INPUT .\images\grafana\congestione\Congestion_riepilogo.png
-INPUT .\images\grafana\congestione_rate\Rate_riepilogo.png
-INPUT .\images\grafana\congestione_rate\Rate_riepilogo.png
-INPUT .\images\grafana\congestione_rate\Rate_riepilogo.png
-INPUT .\images\grafana\congestione_rate\Rate_riepilogo.png
-INPUT .\images\grafana\congestione_rate\Rate_riepilogo.png
-INPUT .\images\grafana\congestione_rate\Rate_riepilogo.png
-INPUT .\images\grafana\congestione_rate\Rate_riepilogo.png
-INPUT .\images\grafana\congestione_filtering\Filtering_riepilogo.png
-INPUT .\images\grafana\congestione_filtering\Filtering_riepilogo.png
-INPUT .\images\grafana\congestione_filtering\Filtering_riepilogo.png
-INPUT .\images\grafana\congestione_filtering\Filtering_riepilogo.png
-INPUT .\images\grafana\congestione_filtering\Filtering_riepilogo.png
-INPUT .\images\grafana\congestione_filtering\Filtering_riepilogo.png
-INPUT .\images\grafana\congestione_filtering\Filtering_riepilogo.png
+INPUT .\images\grafana\baseline\dashboard1.png
+INPUT .\images\grafana\baseline\dashboard1.png
+INPUT .\images\grafana\baseline\dashboard1.png
+INPUT .\images\grafana\baseline\dashboard1.png
+INPUT .\images\grafana\baseline\dashboard1.png
+INPUT .\images\grafana\baseline\dashboard1.png
+INPUT .\images\grafana\baseline\dashboard1.png
+INPUT .\images\grafana\baseline\dashboard2.png
+INPUT .\images\grafana\baseline\dashboard2.png
+INPUT .\images\grafana\baseline\dashboard2.png
+INPUT .\images\grafana\baseline\dashboard2.png
+INPUT .\images\grafana\baseline\dashboard2.png
+INPUT .\images\grafana\baseline\dashboard2.png
+INPUT .\images\grafana\baseline\dashboard2.png
+INPUT C:\Program Files\MiKTeX\fonts\tfm\jknappen\ec\ecti1000.tfm
+INPUT .\images\grafana\baseline\dashboard3.png
+INPUT .\images\grafana\baseline\dashboard3.png
+INPUT .\images\grafana\baseline\dashboard3.png
+INPUT .\images\grafana\baseline\dashboard3.png
+INPUT .\images\grafana\baseline\dashboard3.png
+INPUT .\images\grafana\baseline\dashboard3.png
+INPUT .\images\grafana\baseline\dashboard3.png
 INPUT main.aux
 INPUT .\main.out
 INPUT .\main.out
+INPUT C:\Users\andry\AppData\Local\MiKTeX\fonts\pk\ljfour\jknappen\ec\dpi600\ecti1000.pk
+INPUT C:\Users\andry\AppData\Local\MiKTeX\fonts\pk\ljfour\jknappen\ec\dpi600\ecti1000.pk
 INPUT C:\Users\andry\AppData\Local\MiKTeX\fonts\pk\ljfour\jknappen\ec\dpi600\ecbx1000.pk
 INPUT C:\Users\andry\AppData\Local\MiKTeX\fonts\pk\ljfour\jknappen\ec\dpi600\ecbx1000.pk
 INPUT C:\Users\andry\AppData\Local\MiKTeX\fonts\pk\ljfour\jknappen\ec\dpi600\ecti0900.pk

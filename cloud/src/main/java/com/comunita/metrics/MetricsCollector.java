@@ -8,44 +8,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Raccolta/persistenza metriche stress test + attuazione dei due meccanismi
- * adattivi (Fase 4 — valutazione sperimentale richiesta dal bando).
- *
- * Funziona a finestre: ogni `windowSeconds` (chiamata di {@link #flush()} dallo
- * scheduler) aggrega i messaggi arrivati e scrive UNA riga in `metrics`,
- * etichettata con scenario + adaptive (da {@link RunState}) → in Grafana due
- * serie con/senza adattamento.
- *
- * Metriche: PDR (dai `seq`, i salti = persi), msg_rate (#msg/s al cloud),
- * latency_ms (RTT dei CoAP CON, dal CommandClient), self_cons/grid_import (proxy),
- * neg_tx/neg_ok (messaggi di negoziazione CoAP e allocazioni riuscite, dai
- * contatori cumulativi `ntx`/`nok` in telemetria → delta di finestra).
- *
- * Rilevamento guasti: nodo silente da > failTimeoutSeconds → FAILED (log), al
- * ritorno RECOVERED. Inconsistenza: {@link #record} ritorna false su duplicati /
- * fuori ordine → l'ingest li scarta.
- *
- * Adattivi (attuati in flush quando rileva saturazione = pdr < satPdr o nodi
- * FAILED): #1 (adaptiveRate) riporta lo slot al default via community/slot;
- * #2 (adaptiveFilter) attiva il filtering a bordo (send-on-delta + payload
- * compatto) via community/filter. Entrambi pubblicano solo sul cambio di stato.
- */
 public final class MetricsCollector {
 
     private static final class NodeAcc {
-        int prevSeq = -1;       // ultimo seq accettato (persiste tra finestre)
-        long recvWin;           // messaggi accettati nella finestra
-        long lostWin;           // messaggi stimati persi nella finestra (gap nei seq)
-        double selfConsWin;     // somma min(gen,cons) nella finestra
-        double gridImportWin;   // somma max(cons-gen,0) nella finestra
-        long prevNtx = -1;      // ultimo contatore ntx visto (cumulativo)
-        long prevNok = -1;      // ultimo contatore nok visto (cumulativo)
-        long negTxWin;          // richieste CoAP di negoziazione nella finestra
-        long negOkWin;          // allocazioni riuscite nella finestra
-        long bytesWin;          // byte totali dei payload accettati nella finestra
-        long lastSeenMs;        // ultimo arrivo (per il rilevamento guasti)
-        boolean failed;         // già marcato FAILED (per loggare una sola volta)
+        int prevSeq = -1;
+        long recvWin;
+        long lostWin;
+        double selfConsWin;
+        double gridImportWin;
+        long prevNtx = -1;
+        long prevNok = -1;
+        long negTxWin;
+        long negOkWin;
+        long bytesWin;
+        long lastSeenMs;
+        boolean failed;
     }
 
     private final Db db;
@@ -54,13 +31,13 @@ public final class MetricsCollector {
     private final int windowSeconds;
     private final long failTimeoutMs;
     private final double satPdr;
-    private final int satWindows;   // finestre consecutive sature prima di adattarsi
+    private final int satWindows;
 
     private final Map<Integer, NodeAcc> nodes = new ConcurrentHashMap<>();
-    private double latSumMs;    // accumulo latenze (sotto lock su this)
+    private double latSumMs;
     private long latCount;
-    private boolean lastFilterOn; // ultimo stato filter pubblicato (adattivo #2)
-    private int satStreak;      // finestre sature consecutive (per la soglia sat_windows)
+    private boolean lastFilterOn;
+    private int satStreak;
 
     public MetricsCollector(Db db, RunState run, MqttIngest mqtt, int windowSeconds,
                             int failTimeoutSeconds, double satPdr, int satWindows) {
@@ -73,10 +50,6 @@ public final class MetricsCollector {
         this.satWindows = satWindows;
     }
 
-    /**
-     * Registra un messaggio di telemetria. Ritorna false se il dato è inconsistente
-     * (duplicato o fuori ordine, non un reboot) → l'ingest lo scarta.
-     */
     public boolean record(int node, int seq, double gen, double cons, long ntx, long nok,
                           int bytes) {
         NodeAcc n = nodes.computeIfAbsent(node, k -> new NodeAcc());
@@ -87,27 +60,26 @@ public final class MetricsCollector {
                 n.failed = false;
             }
             if (n.prevSeq >= 0 && seq <= n.prevSeq) {
-                // seq non crescente: reboot del nodo (seq riparte da ~0) oppure
-                // duplicato / fuori ordine (dato inconsistente, da scartare).
+
                 if (seq <= 1) {
-                    n.prevSeq = seq;       // reboot legittimo: riallinea, niente perdita
+                    n.prevSeq = seq;
                     n.prevNtx = ntx;
                     n.prevNok = nok;
                     n.recvWin++;
                     n.bytesWin += bytes;
                     return true;
                 }
-                return false;              // duplicato / fuori ordine → inconsistente
+                return false;
             }
             if (n.prevSeq >= 0 && seq > n.prevSeq + 1) {
-                n.lostWin += (seq - n.prevSeq - 1);   // gap = messaggi persi
+                n.lostWin += (seq - n.prevSeq - 1);
             }
             n.prevSeq = seq;
             n.recvWin++;
-            n.bytesWin += bytes;   // byte del payload (per la media byte/msg, adattivo #2)
+            n.bytesWin += bytes;
             n.selfConsWin += Math.min(gen, cons);
             n.gridImportWin += Math.max(cons - gen, 0.0);
-            // Contatori negoziazione: delta dei cumulativi (con guardia reboot).
+
             if (n.prevNtx >= 0 && ntx >= n.prevNtx) {
                 n.negTxWin += (ntx - n.prevNtx);
             }
@@ -120,17 +92,11 @@ public final class MetricsCollector {
         }
     }
 
-    /** Campione di latenza (ms) di un CoAP CON (RTT lato cloud). */
     public synchronized void recordLatency(double ms) {
         latSumMs += ms;
         latCount++;
     }
 
-    /**
-     * Chiude la finestra: rileva i guasti, aggrega le metriche, attua i due
-     * adattivi su saturazione, scrive una riga in `metrics` e azzera i contatori.
-     * Non propaga eccezioni (non deve fermare lo scheduler).
-     */
     public void flush() {
         try {
             long now = System.currentTimeMillis();
@@ -168,16 +134,10 @@ public final class MetricsCollector {
                 }
             }
 
-            // PDR = consegna REALE (seq-based): ricevuti / (ricevuti + persi dai gap di seq).
-            // seq avanza solo sugli slot VOLUTI (non quelli soppressi dal filter) → i buchi
-            // sono perdita vera sul canale. NON penalizza send-on-delta/throttle (quelli si
-            // leggono su msg_rate, "numero di messaggi"). Il trigger di saturazione (sotto)
-            // reagisce così alla congestione reale, non al fatto che il nodo ha rallentato da
-            // solo. NaN (=> NULL/gap in Grafana) se nessun messaggio nella finestra.
             long totalSent = totalRecv + totalLost;
             double pdr = totalSent > 0 ? (double) totalRecv / totalSent : Double.NaN;
             double msgRate = (double) totalRecv / windowSeconds;
-            // Byte medi per telemetria ricevuta: cala col payload compatto (adattivo #2).
+
             double avgBytes = totalRecv > 0 ? (double) totalBytes / totalRecv : Double.NaN;
             double latency;
             synchronized (this) {
@@ -186,15 +146,11 @@ public final class MetricsCollector {
                 latCount = 0;
             }
 
-            // Saturazione istantanea, ma l'adattamento scatta solo se SOSTENUTA per
-            // sat_windows finestre consecutive: così la congestione resta visibile su
-            // Grafana (sat_windows punti di degrado) prima del rientro.
             boolean saturated = pdr < satPdr || failedCount > 0;
             satStreak = saturated ? satStreak + 1 : 0;
             boolean sustained = satStreak >= satWindows;
             applyAdaptation(sustained, pdr);
 
-            // adaptive (colonna singola): vera se è attivo almeno un meccanismo.
             boolean adaptive = run.adaptiveRate() || run.adaptiveFilter();
             String scenario = run.scenario().name().toLowerCase(Locale.ROOT);
             db.insertMetric(scenario, adaptive, run.adaptiveRate(), run.adaptiveFilter(),
@@ -210,11 +166,9 @@ public final class MetricsCollector {
         }
     }
 
-    /** Attua i due meccanismi adattivi (pubblica solo sul cambio di stato). */
     private void applyAdaptation(boolean sustained, double pdr) {
         try {
-            // #1 — auto-revert del data rate: se la saturazione è sostenuta e lo slot è
-            // sotto il default, riportalo al default (i nodi rallentano → si allenta).
+
             if (run.adaptiveRate() && sustained
                     && run.commandedSlotMs() != RunState.DEFAULT_SLOT_MS) {
                 mqtt.publishSlot(RunState.DEFAULT_SLOT_MS);
@@ -223,8 +177,7 @@ public final class MetricsCollector {
                         "ADAPTIVE #1 (rate): saturazione sostenuta (pdr=%.3f) -> slot ripristinato a %d ms%n",
                         pdr, RunState.DEFAULT_SLOT_MS);
             }
-            // #2 — filtering a bordo: sotto saturazione sostenuta i nodi filtrano la
-            // telemetria (send-on-delta + payload compatto); altrimenti telemetria piena.
+
             boolean desiredFilter = run.adaptiveFilter() && sustained;
             if (desiredFilter != lastFilterOn) {
                 mqtt.publishFilter(desiredFilter);
