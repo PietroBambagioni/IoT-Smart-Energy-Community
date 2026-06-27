@@ -1,77 +1,97 @@
 \section{Valutazione sperimentale e conclusioni}
 \label{sec:valutazione}
 
-Il bando richiede un'\emph{experimental evaluation} che dimostri il
-comportamento del sistema in regime normale \textbf{e} sotto stress, con due
-scenari obbligatori, due meccanismi adattivi e il confronto \textbf{con/senza}
-adattamento. Le sottosezioni che riportano i risultati numerici
-(Tabelle~\ref{tab:res1}--\ref{tab:res2} e figure di Grafana) vanno completate al
-termine delle run finali; la metodologia e i meccanismi sono già fissati e
-descritti qui.
+Abbiamo realizzato alcune \emph{valutazioni sperimentali} che mostrano il
+comportamento del sistema in tre regimi diversi: la \emph{baseline} normale, la
+rete sotto stress con i relativi meccanismi di mitigazione (\emph{adaptive rate}
+e \emph{filtering}) e il caso in cui un nodo va offline.
+
 
 \subsection{Metriche e metodologia}
 
 \begin{itemize}
-  \item \textbf{Latenza}: RTT del \textbf{CoAP CON} lato cloud
-  (\texttt{System.nanoTime()} attorno a \texttt{CoapClient.advanced()} di
-  Californium), per usare un \textbf{orologio unico} ed evitare il confronto fra
-  i clock del mote e dell'host. Per MQTT si riportano inter-arrivo e jitter.
-  \item \textbf{Packet Delivery Ratio (PDR)}: \emph{seq-based},
-  $\text{ricevuti}/(\text{ricevuti}+\text{persi})$ con i persi ricavati dai
-  \textbf{salti dei \texttt{seq}} monotòni per nodo $\rightarrow$ consegna reale
-  del canale (non penalizza la soppressione voluta del filtering).
-  \item \textbf{Messaggi/secondo} ricevuti dalla cloud e \textbf{byte medi per
-  telemetria} (\texttt{avg\_bytes}): il primo cattura il \emph{throttling} del
-  rate (adattivo~1), il secondo la riduzione di payload del filtering
-  (adattivo~2).
+  \item \textbf{Packet Delivery Ratio (PDR)}: calcolato \emph{seq-based} come
+  $\text{ricevuti}/(\text{ricevuti}+\text{persi})$. I pacchetti scartati durante
+  il \emph{filtering} non vengono conteggiati come persi e quindi non incidono
+  sul rapporto. I pacchetti persi sono ricavati dai \textbf{salti nei
+  \texttt{seq}} monotoni per nodo.
+  \item \textbf{Latenza}: misurata come \emph{Round-Trip Time} (RTT) di una
+  richiesta CoAP confermabile (CON), cronometrata interamente lato cloud.
+  In \texttt{CommandClient} si legge \texttt{System.nanoTime()} appena prima
+  di inviare il \texttt{PUT /source} bloccante di Californium e di nuovo
+  quando arriva la risposta dal nodo: la differenza è la latenza del giro
+  completo.
+  \item \textbf{Messaggi/secondo}: il numero di messaggi che l'applicazione
+  cloud riceve in un secondo; serve a identificare il \emph{throttling} del rate
+  prodotto dal primo meccanismo adattativo.
+  \item \textbf{Byte medi per telemetria} (\texttt{avg\_bytes}): indica la
+  dimensione media del payload dei messaggi che raggiungono l'applicazione
+  cloud; serve a valutare il processo di \emph{filtering} del secondo meccanismo
+  adattativo.
   \item Metriche di dominio: \textbf{self-consumption} della comunità e
-  \textbf{import dalla rete}; più i contatori di negoziazione (\texttt{neg\_tx},
-  \texttt{neg\_ok}).
+  \textbf{import dalla rete}, ovvero rispettivamente la quota di energia
+  consumata che è autogenerata e quella prelevata dalla rete; a queste si
+  aggiungono i contatori di negoziazione (\texttt{neg\_tx}, \texttt{neg\_ok}),
+  che indicano quante negoziazioni tra peer sono avvenute.
 \end{itemize}
 
-\textbf{Rilevamento della saturazione.} Un collettore (\texttt{MetricsCollector})
-campiona ogni \texttt{metrics.period\_s} e dichiara la rete \textbf{satura} se il
-PDR scende sotto \texttt{sat\_pdr} ($0{,}85$) oppure se vi sono nodi falliti;
-l'adattamento scatta solo se la saturazione è \textbf{sostenuta} per
-\texttt{sat\_windows} ($3$) finestre consecutive, così il degrado resta visibile
-su Grafana prima del rientro.
+\textbf{Rilevamento della saturazione.} Il collettore \texttt{MetricsCollector}
+campiona le metriche a intervalli regolari (\texttt{metrics.period\_s}) e
+considera la rete \textbf{satura} quando il PDR scende sotto la soglia
+\texttt{sat\_pdr} ($0{,}85$) oppure quando almeno un nodo risulta guasto. Per
+evitare che un singolo picco transitorio inneschi l'adattamento, questo scatta
+solo se la saturazione \textbf{persiste} per \texttt{sat\_windows} ($3$) finestre
+consecutive.
 
-\textbf{Protocollo sperimentale.} I due meccanismi sono \textbf{indipendenti} e
-spenti di default (prima si misura la baseline): si attivano dalla CLI con
-\texttt{set-adaptive <rate|filter|all> on}. Ogni campione in \texttt{metrics}
-porta i flag \texttt{adaptive\_rate}/\texttt{adaptive\_filter}, così Grafana
-sovrappone le due serie (con/senza) per ciascun meccanismo, a parità di durata e
-di \emph{seed}.
+\textbf{Protocollo sperimentale.} I due meccanismi adattativi sono
+\textbf{indipendenti} fra loro e disattivati per impostazione predefinita, così
+da poter misurare prima la \emph{baseline}. Si abilitano a runtime dalla CLI con
+il comando \texttt{set-adaptive <rate|filter|all> <on|off>}. Ogni riga scritta in
+\texttt{metrics} riporta i flag \texttt{adaptive\_rate} e
+\texttt{adaptive\_filter}: questo permette a Grafana di sovrapporre, per ciascun
+meccanismo, la serie \emph{con} e \emph{senza} adattamento, a parità di durata
+dell'esperimento e di \emph{seed}.
 
 \subsection{Scenario 1: Congestione di rete}
 \label{sec:scenario1}
 
-\textbf{Induzione.} Dalla CLI \texttt{set-slot <ms>} la cloud fa \emph{broadcast}
-su \texttt{community/slot} \texttt{\{"slot\_ms":N\}}: tutti i nodi accorciano
-insieme lo slot di telemetria (default $2$~s, \emph{floor} $100$~ms)
-$\rightarrow$ traffico sincronizzato ad alto rate. Senza adattamento ci si
-attende che i messaggi/secondo esplodano, il PDR cali e la latenza
-dell'handshake CoAP salga. In questo scenario si attivano i due meccanismi
-adattivi, entrambi innescati dalla saturazione rilevata dalla cloud.
+\textbf{Induzione.} Attivata dalla CLI con \texttt{set-slot <ms>},
+l'applicazione cloud emette un \emph{broadcast} su \texttt{community/slot} con
+payload \texttt{\{"slot\_ms":N\}}: tutti i nodi che ricevono il messaggio
+iniziano a pubblicare la propria telemetria più frequentemente (di default
+$2$~s, con un \emph{minimo} di $100$~ms). Senza adattamento ci si attende che i
+messaggi/secondo crescano fortemente --- anche se in pratica ciò è limitato
+dalle collisioni, che impediscono ad alcuni pacchetti di raggiungere il cloud
+--- che il PDR cali e che la latenza dell'handshake CoAP aumenti.
 
 \paragraph{Meccanismo adattivo 1 --- regolazione del data rate.} Quando la
-saturazione è sostenuta, la cloud \textbf{riporta automaticamente lo slot al
-valore di default} (broadcast su \texttt{community/slot}): i nodi rallentano la
-pubblicazione, il numero di messaggi sul canale scende e il PDR recupera.
-Corrisponde all'esempio del bando \emph{``dynamic adjustment of data
-transmission rate''}.
+saturazione è sostenuta, il cloud \textbf{imposta automaticamente lo slot al
+valore di default} (broadcast su \texttt{community/slot}): i nodi così rallentano
+le loro pubblicazioni, il numero di messaggi sul canale scende e il PDR recupera.
 
-\paragraph{Meccanismo adattivo 2 --- filtering/aggregazione a bordo.} La cloud
-invia \texttt{community/filter} \texttt{\{"on":1\}} e ogni nodo \textbf{filtra la
-telemetria sul dispositivo} con tre azioni che operano \emph{insieme}: (a)
-\emph{send-on-delta} --- salta lo slot se il \texttt{net} varia meno di $50$~Wh,
-con un tetto di liveness di $4$ slot; (b) \emph{payload compatto} --- omette i
-campi non essenziali (\texttt{ts}, \texttt{soc}, \texttt{cls}, \texttt{day}); (c)
-\emph{aggregazione} --- \texttt{gen}/\texttt{cons} accumulati e inviati come
-\textbf{somma} dall'ultima pubblicazione, così la cloud ricostruisce
-self-consumption e import senza perdere energia con telemetria rada. Effetto:
-\textbf{meno messaggi e meno byte}. Corrisponde all'esempio del bando
-\emph{``data aggregation or filtering at the device level''}.
+\begin{figure}[H]
+\centering
+  \includegraphics[width=\linewidth]{images/grafana/congestione_rate/Rate_PDR.png}
+  \caption{senza adattamento}
+\end{figure}
+
+\paragraph{Meccanismo adattivo 2 --- filtering/aggregazione.} L'applicazione
+cloud invia \texttt{community/filter} \texttt{\{"on":1\}} e ogni nodo applica il
+filtraggio direttamente a bordo, con tre azioni: (a) \emph{send-on-delta} ---
+salta lo slot di pubblicazione se il \texttt{net} è variato meno di $50$~Wh
+rispetto all'ultimo inviato, con un tetto di liveness di $4$ slot oltre il quale
+la telemetria viene comunque trasmessa; (b) \emph{payload compatto} --- omette i
+campi non essenziali (\texttt{ts}, \texttt{soc}, \texttt{cls}, \texttt{day},
+\texttt{ovr}); (c) \emph{aggregazione} --- \texttt{gen} e \texttt{cons} vengono
+accumulati a ogni slot (anche quelli soppressi) e inviati come somma dall'ultima
+pubblicazione, così il cloud può ricostruire self-consumption e import senza
+perdere energia anche con telemetria rada.
+
+\begin{figure}[H]
+\centering
+  \includegraphics[width=\linewidth]{images/grafana/congestione_filtering/Filtering_byte_payload.png}
+  \caption{senza adattamento}
+\end{figure}
 
 \begin{table}[H]
 \centering\small
@@ -79,83 +99,67 @@ self-consumption e import senza perdere energia con telemetria rada. Effetto:
 \toprule
 \textbf{Metrica} & \textbf{Senza adatt.} & \textbf{+ rate (1)} & \textbf{+ filtering (2)} \\
 \midrule
-Messaggi/s alla cloud & --- & --- & --- \\
-PDR                   & --- & --- & --- \\
-Latenza CoAP CON (ms) & --- & --- & --- \\
-Byte medi/telemetria  & --- & --- & --- \\
+PDR                   & 0.256 & 0.890 & 0.567 \\
+Byte medi/telemetria  & 122 & 120 & 82 \\
+Latenza CoAP CON (ms) & 214 & 230 & 300 \\
+Messaggi/s alla cloud & 1.59 & 1.84 & 1.91 \\
 \bottomrule
 \end{tabularx}
 \caption{Scenario congestione: baseline sotto stress e con ciascun meccanismo
-adattivo. \emph{Valori da inserire dalle run.}}
+adattivo.}
 \label{tab:res1}
 \end{table}
 
-\begin{figure}[H]
-\centering
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{images/grafana/congestione/Congestion_riepilogo.png}
-  \caption{senza adattamento}
-\end{subfigure}\hfill
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{images/grafana/congestione_rate/Rate_riepilogo.png}
-  \caption{+ rate (adatt.\ 1)}
-\end{subfigure}\hfill
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{images/grafana/congestione_filtering/Filtering_riepilogo.png}
-  \caption{+ filtering (adatt.\ 2)}
-\end{subfigure}
-\caption{Scenario congestione su Grafana: riepilogo \emph{senza} adattamento e
-con i due meccanismi adattivi (regolazione del data rate e filtering a bordo).}
-\label{fig:congestione}
-\end{figure}
+\subsection{Scenario 2: isolamento di un nodo}
+\label{sec:scenario2}
 
-\textbf{Induzione.} Si spegne o si rimuove un mote in Cooja, oppure si introduce
-perdita radio (modello UDGM con \emph{success ratio} ${<}1$) e ritardo/scarto dei
-messaggi.
+\textbf{Induzione.} Per la natura stessa della rete, un nodo può rendersi
+indisponibile: può andare offline oppure può essere isolato deliberatamente
+premendo il bottone sul dongle, che lo manda in \emph{islanding}: il nodo si
+stacca da cloud e griglia e prosegue solamente con batteria e produzione.
 
-\textbf{Rilevamento.} La cloud marca un nodo come \textbf{FAILED} se silente
-oltre \texttt{metrics.fail\_timeout\_s} ($15$~s); il matching legge
-\texttt{Db.latestStates()} entro una finestra di \emph{staleness}
-(\texttt{control.stale\_timeout\_s}, $25$~s), così i nodi caduti \textbf{escono
-dal matching} (degradazione \emph{graceful}). Poiché la presenza di nodi falliti
-rientra nella condizione di saturazione, anche in questo scenario i due
-meccanismi adattivi possono attivarsi.
+\textbf{Rilevamento.} Il cloud marca un nodo come \textbf{FAILED} quando resta
+in silenzio per più di \texttt{metrics.fail\_timeout\_s} ($15$~s). Il matching
+legge \texttt{Db.latestStates()} entro una finestra di \emph{staleness}
+(\texttt{control.stale\_timeout\_s}, $25$~s), così i nodi offline non vengono più
+usati per il matching. Inoltre, la presenza di nodi falliti rientra nella
+condizione di saturazione.
 
-\textbf{Atteso.} La self-consumption degrada con grazia e recupera quando il nodo
-torna disponibile; i comandi verso nodi morti scendono a circa zero.
-
-\begin{table}[H]
-\centering\small
-\begin{tabularx}{\linewidth}{@{}l Y Y Y@{}}
-\toprule
-\textbf{Metrica} & \textbf{Senza adatt.} & \textbf{Con adatt.} & \textbf{$\Delta$} \\
-\midrule
-Self-consumption comunità & --- & --- & --- \\
-Comandi a nodi morti      & --- & --- & --- \\
-Import dalla rete         & --- & --- & --- \\
-\bottomrule
-\end{tabularx}
-\caption{Scenario guasto/intermittenza: confronto con/senza adattamento.
-\emph{Valori da inserire dopo le run finali.}}
-\label{tab:res2}
-\end{table}
+\textbf{Recovery.} Quando un nodo torna online ripete la registrazione verso la
+cloud (\texttt{POST /registry}). Il cloud gli riassegna lo \textbf{stesso id} di
+prima e il nodo rientra immediatamente nel matching.
 
 \subsection{Dashboard Grafana}
 
-L'interfaccia web richiesta dal bando è realizzata in \textbf{Grafana} con
-datasource MySQL (\emph{Session timezone}~=~UTC). I pannelli mostrano net-load
-per nodo, self-consumption, import dalla rete, latenza CoAP, PDR,
-messaggi/secondo, byte medi e sorgente attiva per nodo (\emph{state timeline}).
-Il confronto \textbf{con/senza adattamento} è ottenuto sovrapponendo le serie in
-base ai flag \texttt{adaptive\_rate}/\texttt{adaptive\_filter} della tabella
-\texttt{metrics}.
+L'interfaccia web per il monitoraggio delle metriche e delle valutazioni sperimentali
+è realizzato attraverso una dashboard di Grafana. I pannelli mostrano,
+nell'ordine, il net-load per nodo, il SoC, il PDR, la latenza, i messaggi
+ricevuti al secondo, i byte medi, i nodi attivi, la self-consumption e l'import
+dalla rete e la sorgente attiva per nodo (\emph{state timeline}). Il confronto
+\textbf{con/senza adattamento} è ottenuto sovrapponendo le serie in base ai flag
+\texttt{adaptive\_rate}/\texttt{adaptive\_filter} della tabella \texttt{metrics}.
+\begin{figure}[H]
 
+\includegraphics[width=\linewidth]{images/grafana/baseline/dashboard1.png}
+  \caption{Net-load e SoC per nodo, PDR e latenza CoAP.}
+\end{figure}
 \begin{figure}[H]
 \centering
-% \includegraphics[width=\linewidth]{images/grafana/baseline/tot.png}
-\fbox{\parbox[c][3.2cm][c]{0.82\linewidth}{\centering\emph{[Placeholder: inserire screenshot della dashboard Grafana in regime normale (tot.png)]}}}
-\caption{Dashboard Grafana in regime normale (baseline): net-load per nodo, SoC,
-latenza CoAP, PDR e sorgente attiva.}
+
+\begin{subfigure}[t]{\linewidth}
+  \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard2.png}
+  \caption{Messaggi/secondo, byte medi per telemetria, nodi attivi e
+  self-consumption \emph{vs} import dalla rete.}
+\end{subfigure}
+
+\vspace{0.6em}
+\begin{subfigure}[t]{\linewidth}
+  \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard3.png}
+  \caption{Tabella di riepilogo per modalità di adattamento e \emph{state
+  timeline} dell'islanding per nodo.}
+\end{subfigure}
+\caption{Dashboard Grafana in regime normale (baseline), suddivisa in tre
+sezioni.}
 \label{fig:grafana}
 \end{figure}
 
@@ -177,6 +181,6 @@ lo scambio avviene via CoAP).
 
 A valle delle run finali, le conclusioni saranno completate con il
 \textbf{risultato quantitativo chiave} dei due meccanismi (dalle
-Tabelle~\ref{tab:res1}--\ref{tab:res2}). Fra i possibili sviluppi: l'encoding
+Tabelle~\ref{tab:res1}). Fra i possibili sviluppi: l'encoding
 binario \textbf{CBOR} come ulteriore riduzione di banda sotto congestione, la
 politica \texttt{RECIPROCITY} e la persistenza dell'allocatore di id.
