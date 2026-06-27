@@ -11,17 +11,19 @@
 \contentsline {subsection}{\numberline {2.1}Nodi prosumer: dati embeddati e batteria}{4}{subsection.2.1}%
 \contentsline {subsection}{\numberline {2.2}Machine Learning a bordo e decisione autonoma}{4}{subsection.2.2}%
 \contentsline {subsection}{\numberline {2.3}Bottone e LED}{4}{subsection.2.3}%
-\contentsline {subsection}{\numberline {2.4}Protocolli applicativi: MQTT + CoAP (scelta motivata)}{5}{subsection.2.4}%
-\contentsline {subsection}{\numberline {2.5}Registrazione dinamica dei dispositivi}{5}{subsection.2.5}%
-\contentsline {subsection}{\numberline {2.6}Encoding motivato}{6}{subsection.2.6}%
-\contentsline {subsection}{\numberline {2.7}Cloud Application: ingest, control logic, CLI}{6}{subsection.2.7}%
-\contentsline {paragraph}{Ingest e persistenza MySQL.}{6}{subsection.2.7}%
-\contentsline {paragraph}{Control logic closed-loop.}{6}{subsection.2.7}%
-\contentsline {paragraph}{Input utente (CLI).}{6}{Item.5}%
-\contentsline {section}{\numberline {3}Valutazione sperimentale e conclusioni}{7}{section.3}%
-\contentsline {subsection}{\numberline {3.1}Metriche e metodologia}{7}{subsection.3.1}%
-\contentsline {subsection}{\numberline {3.2}Scenario 1 --- Congestione di rete}{7}{subsection.3.2}%
-\contentsline {subsection}{\numberline {3.3}Scenario 2 --- Guasto / intermittenza}{7}{subsection.3.3}%
-\contentsline {subsection}{\numberline {3.4}Dashboard Grafana}{8}{subsection.3.4}%
-\contentsline {subsection}{\numberline {3.5}Conclusioni}{8}{subsection.3.5}%
-\contentsline {subsection}{\numberline {3.6}Riferimenti}{9}{subsection.3.6}%
+\contentsline {subsection}{\numberline {2.4}Protocolli applicativi: MQTT + CoAP}{5}{subsection.2.4}%
+\contentsline {paragraph}{Topic e payload MQTT.}{5}{subsection.2.4}%
+\contentsline {subsection}{\numberline {2.5}Le risorse CoAP: server e client}{6}{subsection.2.5}%
+\contentsline {subsection}{\numberline {2.6}Registrazione dinamica dei dispositivi}{6}{subsection.2.6}%
+\contentsline {subsection}{\numberline {2.7}Encoding motivato}{6}{subsection.2.7}%
+\contentsline {subsection}{\numberline {2.8}Cloud Application: ingest, control logic, CLI}{7}{subsection.2.8}%
+\contentsline {paragraph}{Ingest e persistenza MySQL.}{7}{subsection.2.8}%
+\contentsline {paragraph}{Control logic closed-loop.}{7}{subsection.2.8}%
+\contentsline {paragraph}{Input utente (CLI).}{7}{Item.5}%
+\contentsline {section}{\numberline {3}Valutazione sperimentale e conclusioni}{8}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Metriche e metodologia}{8}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Scenario 1: Congestione di rete}{8}{subsection.3.2}%
+\contentsline {paragraph}{Meccanismo adattivo 1 --- regolazione del data rate.}{8}{subsection.3.2}%
+\contentsline {paragraph}{Meccanismo adattivo 2 --- filtering/aggregazione a bordo.}{8}{subsection.3.2}%
+\contentsline {subsection}{\numberline {3.3}Dashboard Grafana}{9}{subsection.3.3}%
+\contentsline {subsection}{\numberline {3.4}Conclusioni}{10}{subsection.3.4}%

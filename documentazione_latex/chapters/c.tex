@@ -12,76 +12,117 @@ descritti qui.
 \subsection{Metriche e metodologia}
 
 \begin{itemize}
-  \item \textbf{Latenza}: misurata come RTT del \textbf{CoAP CON} lato cloud
+  \item \textbf{Latenza}: RTT del \textbf{CoAP CON} lato cloud
   (\texttt{System.nanoTime()} attorno a \texttt{CoapClient.advanced()} di
   Californium), per usare un \textbf{orologio unico} ed evitare il confronto fra
-  i clock del mote e dell'host. Per MQTT si riportano inter-arrivo e jitter, non
-  una latenza one-way assoluta.
-  \item \textbf{Packet Delivery Ratio (PDR)}: ricavato dai \texttt{seq} monotòni
-  per nodo come $\text{ricevuti}/(\text{seq}_{\max}-\text{seq}_{\min}+1)$.
-  \item \textbf{Messaggi al secondo} ricevuti dalla Cloud Application.
+  i clock del mote e dell'host. Per MQTT si riportano inter-arrivo e jitter.
+  \item \textbf{Packet Delivery Ratio (PDR)}: \emph{seq-based},
+  $\text{ricevuti}/(\text{ricevuti}+\text{persi})$ con i persi ricavati dai
+  \textbf{salti dei \texttt{seq}} monotòni per nodo $\rightarrow$ consegna reale
+  del canale (non penalizza la soppressione voluta del filtering).
+  \item \textbf{Messaggi/secondo} ricevuti dalla cloud e \textbf{byte medi per
+  telemetria} (\texttt{avg\_bytes}): il primo cattura il \emph{throttling} del
+  rate (adattivo~1), il secondo la riduzione di payload del filtering
+  (adattivo~2).
   \item Metriche di dominio: \textbf{self-consumption} della comunità e
-  \textbf{import dalla rete} (deficit residuo non coperto).
+  \textbf{import dalla rete}; più i contatori di negoziazione (\texttt{neg\_tx},
+  \texttt{neg\_ok}).
 \end{itemize}
 
-\textbf{Protocollo sperimentale.} Per ciascun meccanismo si eseguono \textbf{una
-run senza} e \textbf{una run con} adattamento, a parità di durata e di
-\emph{seed} di Cooja. Ogni campione è salvato nella tabella \texttt{metrics} con
-le colonne \texttt{scenario} e \texttt{adaptive}, così le due serie possono
-essere sovrapposte in Grafana.
+\textbf{Rilevamento della saturazione.} Un collettore (\texttt{MetricsCollector})
+campiona ogni \texttt{metrics.period\_s} e dichiara la rete \textbf{satura} se il
+PDR scende sotto \texttt{sat\_pdr} ($0{,}85$) oppure se vi sono nodi falliti;
+l'adattamento scatta solo se la saturazione è \textbf{sostenuta} per
+\texttt{sat\_windows} ($3$) finestre consecutive, così il degrado resta visibile
+su Grafana prima del rientro.
 
-\subsection{Scenario 1 --- Congestione di rete}
+\textbf{Protocollo sperimentale.} I due meccanismi sono \textbf{indipendenti} e
+spenti di default (prima si misura la baseline): si attivano dalla CLI con
+\texttt{set-adaptive <rate|filter|all> on}. Ogni campione in \texttt{metrics}
+porta i flag \texttt{adaptive\_rate}/\texttt{adaptive\_filter}, così Grafana
+sovrappone le due serie (con/senza) per ciascun meccanismo, a parità di durata e
+di \emph{seed}.
+
+\subsection{Scenario 1: Congestione di rete}
 \label{sec:scenario1}
 
-\textbf{Induzione.} Si aumenta il rate di telemetria e si genera un
-\textbf{burst sincronizzato}: al cambio di \texttt{community/price} tutti i nodi
-reagiscono insieme (pubblicazione immediata e rinegoziazione). Senza adattamento
-ci si attende che i messaggi/secondo esplodano, il PDR cali e la latenza
-dell'handshake CoAP salga.
+\textbf{Induzione.} Dalla CLI \texttt{set-slot <ms>} la cloud fa \emph{broadcast}
+su \texttt{community/slot} \texttt{\{"slot\_ms":N\}}: tutti i nodi accorciano
+insieme lo slot di telemetria (default $2$~s, \emph{floor} $100$~ms)
+$\rightarrow$ traffico sincronizzato ad alto rate. Senza adattamento ci si
+attende che i messaggi/secondo esplodano, il PDR cali e la latenza
+dell'handshake CoAP salga. In questo scenario si attivano i due meccanismi
+adattivi, entrambi innescati dalla saturazione rilevata dalla cloud.
 
-\textbf{Meccanismo adattivo 1.} Combinazione di \emph{rate dinamico} /
-\emph{send-on-delta} (un nodo stabile dirada la telemetria, uno vicino a una
-transizione la infittisce) con il \textbf{backoff esponenziale~+~jitter} e il
-\textbf{watchdog MQTT} già implementati nel firmware, e opzionalmente il
-passaggio a \textbf{CBOR} per ridurre i byte. Il backoff de-correla gli handshake
-TCP dei nodi al \emph{join} simultaneo (la condizione di congestione osservata
-sull'hardware), mentre il watchdog sblocca il buffer TCP eventualmente
-incastrato. È atteso che, con adattamento, congestione e messaggi/secondo
-scendano e il PDR recuperi, mantenendo la qualità della decisione vicina alla
-baseline.
+\paragraph{Meccanismo adattivo 1 --- regolazione del data rate.} Quando la
+saturazione è sostenuta, la cloud \textbf{riporta automaticamente lo slot al
+valore di default} (broadcast su \texttt{community/slot}): i nodi rallentano la
+pubblicazione, il numero di messaggi sul canale scende e il PDR recupera.
+Corrisponde all'esempio del bando \emph{``dynamic adjustment of data
+transmission rate''}.
+
+\paragraph{Meccanismo adattivo 2 --- filtering/aggregazione a bordo.} La cloud
+invia \texttt{community/filter} \texttt{\{"on":1\}} e ogni nodo \textbf{filtra la
+telemetria sul dispositivo} con tre azioni che operano \emph{insieme}: (a)
+\emph{send-on-delta} --- salta lo slot se il \texttt{net} varia meno di $50$~Wh,
+con un tetto di liveness di $4$ slot; (b) \emph{payload compatto} --- omette i
+campi non essenziali (\texttt{ts}, \texttt{soc}, \texttt{cls}, \texttt{day}); (c)
+\emph{aggregazione} --- \texttt{gen}/\texttt{cons} accumulati e inviati come
+\textbf{somma} dall'ultima pubblicazione, così la cloud ricostruisce
+self-consumption e import senza perdere energia con telemetria rada. Effetto:
+\textbf{meno messaggi e meno byte}. Corrisponde all'esempio del bando
+\emph{``data aggregation or filtering at the device level''}.
 
 \begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}l Y Y Y@{}}
 \toprule
-\textbf{Metrica} & \textbf{Senza adatt.} & \textbf{Con adatt.} & \textbf{$\Delta$} \\
+\textbf{Metrica} & \textbf{Senza adatt.} & \textbf{+ rate (1)} & \textbf{+ filtering (2)} \\
 \midrule
 Messaggi/s alla cloud & --- & --- & --- \\
 PDR                   & --- & --- & --- \\
 Latenza CoAP CON (ms) & --- & --- & --- \\
+Byte medi/telemetria  & --- & --- & --- \\
 \bottomrule
 \end{tabularx}
-\caption{Scenario congestione: confronto con/senza adattamento. \emph{Valori da
-inserire dopo le run finali.}}
+\caption{Scenario congestione: baseline sotto stress e con ciascun meccanismo
+adattivo. \emph{Valori da inserire dalle run.}}
 \label{tab:res1}
 \end{table}
 
-\subsection{Scenario 2 --- Guasto / intermittenza}
+\begin{figure}[H]
+\centering
+\begin{subfigure}[t]{0.32\linewidth}
+  \includegraphics[width=\linewidth]{images/grafana/congestione/Congestion_riepilogo.png}
+  \caption{senza adattamento}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}
+  \includegraphics[width=\linewidth]{images/grafana/congestione_rate/Rate_riepilogo.png}
+  \caption{+ rate (adatt.\ 1)}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\linewidth}
+  \includegraphics[width=\linewidth]{images/grafana/congestione_filtering/Filtering_riepilogo.png}
+  \caption{+ filtering (adatt.\ 2)}
+\end{subfigure}
+\caption{Scenario congestione su Grafana: riepilogo \emph{senza} adattamento e
+con i due meccanismi adattivi (regolazione del data rate e filtering a bordo).}
+\label{fig:congestione}
+\end{figure}
 
 \textbf{Induzione.} Si spegne o si rimuove un mote in Cooja, oppure si introduce
-perdita radio (modello UDGM con \emph{success ratio} ${<}1$) e
-ritardo/scarto dei messaggi.
+perdita radio (modello UDGM con \emph{success ratio} ${<}1$) e ritardo/scarto dei
+messaggi.
 
-\textbf{Rilevamento.} La cloud marca un nodo come \textbf{stale} se non ne riceve
-telemetria oltre un timeout (o se la \texttt{GET /surplus} va in timeout), così
-i nodi caduti escono dal matching.
+\textbf{Rilevamento.} La cloud marca un nodo come \textbf{FAILED} se silente
+oltre \texttt{metrics.fail\_timeout\_s} ($15$~s); il matching legge
+\texttt{Db.latestStates()} entro una finestra di \emph{staleness}
+(\texttt{control.stale\_timeout\_s}, $25$~s), così i nodi caduti \textbf{escono
+dal matching} (degradazione \emph{graceful}). Poiché la presenza di nodi falliti
+rientra nella condizione di saturazione, anche in questo scenario i due
+meccanismi adattivi possono attivarsi.
 
-\textbf{Meccanismo adattivo 2.} Degradazione della control logic: i nodi stale
-sono esclusi, per un donatore stale si usa l'ultimo surplus noto
-\textbf{decaduto} (allocazione conservativa) e si ri-prioritizzano i nodi
-rimasti; gli handshake verso i nodi critici viaggiano in CoAP \textbf{CON}. È
-atteso che la self-consumption \textbf{degradi con grazia} e recuperi, e che i
-comandi verso nodi morti scendano a circa zero.
+\textbf{Atteso.} La self-consumption degrada con grazia e recupera quando il nodo
+torna disponibile; i comandi verso nodi morti scendono a circa zero.
 
 \begin{table}[H]
 \centering\small
@@ -102,18 +143,19 @@ Import dalla rete         & --- & --- & --- \\
 \subsection{Dashboard Grafana}
 
 L'interfaccia web richiesta dal bando è realizzata in \textbf{Grafana} con
-datasource MySQL (\emph{Session timezone}~=~UTC). I pannelli previsti sono:
-net-load per nodo, self-consumption, import dalla rete, latenza CoAP, PDR,
-messaggi/secondo e sorgente attiva per nodo (\emph{state timeline}). Le variabili
-di dashboard \texttt{\$scenario} e \texttt{\$adaptive} consentono di sovrapporre
-le curve con/senza adattamento per ogni metrica.
+datasource MySQL (\emph{Session timezone}~=~UTC). I pannelli mostrano net-load
+per nodo, self-consumption, import dalla rete, latenza CoAP, PDR,
+messaggi/secondo, byte medi e sorgente attiva per nodo (\emph{state timeline}).
+Il confronto \textbf{con/senza adattamento} è ottenuto sovrapponendo le serie in
+base ai flag \texttt{adaptive\_rate}/\texttt{adaptive\_filter} della tabella
+\texttt{metrics}.
 
 \begin{figure}[H]
 \centering
-\fbox{\parbox[c][3.2cm][c]{0.82\linewidth}{\centering\emph{[Screenshot della
-dashboard Grafana con le curve con/senza adattamento --- da inserire dopo le run
-della valutazione.]}}}
-\caption{Dashboard Grafana delle metriche degli stress test (segnaposto).}
+% \includegraphics[width=\linewidth]{images/grafana/baseline/tot.png}
+\fbox{\parbox[c][3.2cm][c]{0.82\linewidth}{\centering\emph{[Placeholder: inserire screenshot della dashboard Grafana in regime normale (tot.png)]}}}
+\caption{Dashboard Grafana in regime normale (baseline): net-load per nodo, SoC,
+latenza CoAP, PDR e sorgente attiva.}
 \label{fig:grafana}
 \end{figure}
 
@@ -125,28 +167,16 @@ motivati e CoAP server \emph{e} client sul nodo; \textbf{registrazione dinamica}
 su entrambi i canali con id assegnato dalla cloud; \textbf{ML a bordo} che prende
 una decisione autonoma (la negoziazione anticipata); \textbf{Cloud App} Java con
 persistenza MySQL e control logic closed-loop; \textbf{input utente} via CLI;
-\textbf{bottone e LED}; encoding motivato JSON/CBOR; dashboard \textbf{Grafana}.
-Il sistema è stato validato sia in Cooja sia su \textbf{hardware nRF52840} reale
-(5~prosumer + 1~border router), con il closed-loop osservato end-to-end (un nodo
-in surplus viene abbinato dalla cloud, che gli passa l'indirizzo IPv6 reale del
-donatore, e lo scambio avviene via CoAP).
+\textbf{bottone e LED}; encoding motivato; e due \textbf{meccanismi adattivi}
+--- regolazione del data rate e filtering/aggregazione a bordo --- valutati
+con/senza adattamento, con dashboard \textbf{Grafana}. Il sistema è stato
+validato sia in Cooja sia su \textbf{hardware nRF52840} reale (5~prosumer +
+1~border router), con il closed-loop osservato end-to-end (un nodo in surplus
+viene abbinato dalla cloud, che gli passa l'indirizzo IPv6 reale del donatore, e
+lo scambio avviene via CoAP).
 
 A valle delle run finali, le conclusioni saranno completate con il
-\textbf{risultato quantitativo chiave} dei due meccanismi adattivi (dalle
-Tabelle~\ref{tab:res1}--\ref{tab:res2}). Fra i possibili sviluppi: il passaggio
-a CBOR pieno come encoding di default sotto stress, l'implementazione della
+\textbf{risultato quantitativo chiave} dei due meccanismi (dalle
+Tabelle~\ref{tab:res1}--\ref{tab:res2}). Fra i possibili sviluppi: l'encoding
+binario \textbf{CBOR} come ulteriore riduzione di banda sotto congestione, la
 politica \texttt{RECIPROCITY} e la persistenza dell'allocatore di id.
-
-\subsection{Riferimenti}
-\label{sec:riferimenti}
-
-\begin{enumerate}
-  \item \textbf{Ausgrid --- Solar home electricity data.} Misure di generazione
-  fotovoltaica e consumo a intervalli di 30 minuti di abitazioni con impianto
-  solare. Licenza \textbf{CC BY 3.0 AU}.
-  \url{https://www.ausgrid.com.au/Industry/Our-Research/Data-to-share/Solar-home-electricity-data}.
-  Dopo l'aggiornamento del sito, il dataset è reperibile pubblicamente anche sul
-  repository \url{https://github.com/pierre-haessig/ausgrid-solar-data}.
-  \item \textbf{Notebook Colab di training:} \texttt{ml/train.ipynb} (incluso
-  nella consegna, con riferimento al dataset e alla licenza).
-\end{enumerate}

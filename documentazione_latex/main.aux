@@ -8,6 +8,7 @@
 \babel@aux{italian}{}
 \@writefile{toc}{\contentsline {section}{\numberline {1}Introduzione, caso d'uso e architettura}{2}{section.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {1.1}Caso d'uso: comunità energetica peer-to-peer}{2}{subsection.1.1}\protected@file@percent }
+\newlabel{sec:casoduso}{{1.1}{2}{Caso d'uso: comunità energetica peer-to-peer}{subsection.1.1}{}}
 \@writefile{toc}{\contentsline {subsection}{\numberline {1.2}Architettura a tre piani}{2}{subsection.1.2}\protected@file@percent }
 \newlabel{sec:architettura}{{1.2}{2}{Architettura a tre piani}{subsection.1.2}{}}
 \@writefile{toc}{\contentsline {paragraph}{1. Piano dei nodi}{2}{subsection.1.2}\protected@file@percent }
@@ -21,30 +22,36 @@
 \@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Nodi prosumer: dati embeddati e batteria}{4}{subsection.2.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Machine Learning a bordo e decisione autonoma}{4}{subsection.2.2}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {2.3}Bottone e LED}{4}{subsection.2.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}Protocolli applicativi: MQTT + CoAP (scelta motivata)}{5}{subsection.2.4}\protected@file@percent }
-\newlabel{sec:protocolli}{{2.4}{5}{Protocolli applicativi: MQTT + CoAP (scelta motivata)}{subsection.2.4}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Contratti di comunicazione: topic MQTT e risorse CoAP di nodo e cloud.}}{5}{table.caption.2}\protected@file@percent }
-\newlabel{tab:contratti}{{1}{5}{Contratti di comunicazione: topic MQTT e risorse CoAP di nodo e cloud}{table.caption.2}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.5}Registrazione dinamica dei dispositivi}{5}{subsection.2.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.6}Encoding motivato}{6}{subsection.2.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.7}Cloud Application: ingest, control logic, CLI}{6}{subsection.2.7}\protected@file@percent }
-\@writefile{toc}{\contentsline {paragraph}{Ingest e persistenza MySQL.}{6}{subsection.2.7}\protected@file@percent }
-\@writefile{toc}{\contentsline {paragraph}{Control logic closed-loop.}{6}{subsection.2.7}\protected@file@percent }
-\@writefile{toc}{\contentsline {paragraph}{Input utente (CLI).}{6}{Item.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {3}Valutazione sperimentale e conclusioni}{7}{section.3}\protected@file@percent }
-\newlabel{sec:valutazione}{{3}{7}{Valutazione sperimentale e conclusioni}{section.3}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Metriche e metodologia}{7}{subsection.3.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Scenario 1 --- Congestione di rete}{7}{subsection.3.2}\protected@file@percent }
-\newlabel{sec:scenario1}{{3.2}{7}{Scenario 1 --- Congestione di rete}{subsection.3.2}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Scenario congestione: confronto con/senza adattamento. \emph  {Valori da inserire dopo le run finali.}}}{7}{table.caption.3}\protected@file@percent }
-\newlabel{tab:res1}{{2}{7}{Scenario congestione: confronto con/senza adattamento. \emph {Valori da inserire dopo le run finali.}}{table.caption.3}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Scenario 2 --- Guasto / intermittenza}{7}{subsection.3.3}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Scenario guasto/intermittenza: confronto con/senza adattamento. \emph  {Valori da inserire dopo le run finali.}}}{8}{table.caption.4}\protected@file@percent }
-\newlabel{tab:res2}{{3}{8}{Scenario guasto/intermittenza: confronto con/senza adattamento. \emph {Valori da inserire dopo le run finali.}}{table.caption.4}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Dashboard Grafana}{8}{subsection.3.4}\protected@file@percent }
-\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Dashboard Grafana delle metriche degli stress test (segnaposto).}}{8}{figure.caption.5}\protected@file@percent }
-\newlabel{fig:grafana}{{2}{8}{Dashboard Grafana delle metriche degli stress test (segnaposto)}{figure.caption.5}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}Conclusioni}{8}{subsection.3.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.6}Riferimenti}{9}{subsection.3.6}\protected@file@percent }
-\newlabel{sec:riferimenti}{{3.6}{9}{Riferimenti}{subsection.3.6}{}}
-\gdef \@abspage@last{10}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}Protocolli applicativi: MQTT + CoAP}{5}{subsection.2.4}\protected@file@percent }
+\newlabel{sec:protocolli}{{2.4}{5}{Protocolli applicativi: MQTT + CoAP}{subsection.2.4}{}}
+\@writefile{toc}{\contentsline {paragraph}{Topic e payload MQTT.}{5}{subsection.2.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Campi del messaggio di telemetria (\texttt  {community/<id>/telemetry}). Sotto filtering (adattivo~2) il payload compatto omette \texttt  {ts}, \texttt  {soc}, \texttt  {cls}, \texttt  {day}.}}{5}{table.caption.2}\protected@file@percent }
+\newlabel{tab:campi}{{1}{5}{Campi del messaggio di telemetria (\texttt {community/<id>/telemetry}). Sotto filtering (adattivo~2) il payload compatto omette \texttt {ts}, \texttt {soc}, \texttt {cls}, \texttt {day}}{table.caption.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.5}Le risorse CoAP: server e client}{6}{subsection.2.5}\protected@file@percent }
+\newlabel{sec:coap}{{2.5}{6}{Le risorse CoAP: server e client}{subsection.2.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Risorse CoAP del nodo (e \texttt  {/registry} della cloud) nei ruoli server e client.}}{6}{table.caption.3}\protected@file@percent }
+\newlabel{tab:coap}{{2}{6}{Risorse CoAP del nodo (e \texttt {/registry} della cloud) nei ruoli server e client}{table.caption.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.6}Registrazione dinamica dei dispositivi}{6}{subsection.2.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.7}Encoding motivato}{6}{subsection.2.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.8}Cloud Application: ingest, control logic, CLI}{7}{subsection.2.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Ingest e persistenza MySQL.}{7}{subsection.2.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Control logic closed-loop.}{7}{subsection.2.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Input utente (CLI).}{7}{Item.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}Valutazione sperimentale e conclusioni}{8}{section.3}\protected@file@percent }
+\newlabel{sec:valutazione}{{3}{8}{Valutazione sperimentale e conclusioni}{section.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Metriche e metodologia}{8}{subsection.3.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Scenario 1: Congestione di rete}{8}{subsection.3.2}\protected@file@percent }
+\newlabel{sec:scenario1}{{3.2}{8}{Scenario 1: Congestione di rete}{subsection.3.2}{}}
+\@writefile{toc}{\contentsline {paragraph}{Meccanismo adattivo 1 --- regolazione del data rate.}{8}{subsection.3.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Meccanismo adattivo 2 --- filtering/aggregazione a bordo.}{8}{subsection.3.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Scenario congestione: baseline sotto stress e con ciascun meccanismo adattivo. \emph  {Valori da inserire dalle run.}}}{9}{table.caption.4}\protected@file@percent }
+\newlabel{tab:res1}{{3}{9}{Scenario congestione: baseline sotto stress e con ciascun meccanismo adattivo. \emph {Valori da inserire dalle run.}}{table.caption.4}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Scenario congestione su Grafana: riepilogo \emph  {senza} adattamento e con i due meccanismi adattivi (regolazione del data rate e filtering a bordo).}}{9}{figure.caption.5}\protected@file@percent }
+\newlabel{fig:congestione}{{2}{9}{Scenario congestione su Grafana: riepilogo \emph {senza} adattamento e con i due meccanismi adattivi (regolazione del data rate e filtering a bordo)}{figure.caption.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Scenario guasto/intermittenza: confronto con/senza adattamento. \emph  {Valori da inserire dopo le run finali.}}}{9}{table.caption.6}\protected@file@percent }
+\newlabel{tab:res2}{{4}{9}{Scenario guasto/intermittenza: confronto con/senza adattamento. \emph {Valori da inserire dopo le run finali.}}{table.caption.6}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Dashboard Grafana}{9}{subsection.3.3}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Dashboard Grafana in regime normale (baseline): net-load per nodo, SoC, latenza CoAP, PDR e sorgente attiva.}}{10}{figure.caption.7}\protected@file@percent }
+\newlabel{fig:grafana}{{3}{10}{Dashboard Grafana in regime normale (baseline): net-load per nodo, SoC, latenza CoAP, PDR e sorgente attiva}{figure.caption.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Conclusioni}{10}{subsection.3.4}\protected@file@percent }
+\gdef \@abspage@last{11}
