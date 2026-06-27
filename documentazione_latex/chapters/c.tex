@@ -68,6 +68,7 @@ saturazione è sostenuta, il cloud \textbf{imposta automaticamente lo slot al
 valore di default} (broadcast su \texttt{community/slot}): i nodi così rallentano
 le loro pubblicazioni, il numero di messaggi sul canale scende e il PDR recupera.
 
+<<<<<<< HEAD
 \begin{figure}[H]
 \centering
   \includegraphics[width=\linewidth]{images/grafana/congestione_rate/Rate_PDR.png}
@@ -75,6 +76,9 @@ le loro pubblicazioni, il numero di messaggi sul canale scende e il PDR recupera
 \end{figure}
 
 \paragraph{Meccanismo adattivo 2: filtering/aggregazione.} L'applicazione
+=======
+\paragraph{Meccanismo adattivo 2 --- filtering/aggregazione.} L'applicazione
+>>>>>>> 10ab770b48333fdc54f568c4cc1c3ef347f37c5f
 cloud invia \texttt{community/filter} \texttt{\{"on":1\}} e ogni nodo applica il
 filtraggio direttamente a bordo, con tre azioni: (a) \emph{send-on-delta} ---
 salta lo slot di pubblicazione se il \texttt{net} è variato meno di $50$~Wh
@@ -89,7 +93,6 @@ perdere energia anche con telemetria rada.
 \begin{figure}[H]
 \centering
   \includegraphics[width=\linewidth]{images/grafana/congestione_filtering/Filtering_byte_payload.png}
-  \caption{senza adattamento}
 \end{figure}
 
 \begin{table}[H]
@@ -98,7 +101,7 @@ perdere energia anche con telemetria rada.
 \toprule
 \textbf{Metrica} & \textbf{Senza adatt.} & \textbf{+ rate (1)} & \textbf{+ filtering (2)} \\
 \midrule
-PDR                   & 0.256 & 0.890 & 0.567 \\
+PDR                   & 0.256 & 0.890 & 0.637 \\
 Byte medi/telemetria  & 122 & 120 & 82 \\
 Latenza CoAP CON (ms) & 214 & 230 & 300 \\
 Messaggi/s alla cloud & 1.59 & 1.84 & 1.91 \\
@@ -138,48 +141,60 @@ dalla rete e la sorgente attiva per nodo (\emph{state timeline}). Il confronto
 \textbf{con/senza adattamento} è ottenuto sovrapponendo le serie in base ai flag
 \texttt{adaptive\_rate}/\texttt{adaptive\_filter} della tabella \texttt{metrics}.
 \begin{figure}[H]
-
 \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard1.png}
   \caption{Net-load e SoC per nodo, PDR e latenza CoAP.}
 \end{figure}
+
 \begin{figure}[H]
-\centering
+\includegraphics[width=\linewidth]{images/grafana/baseline/dashboard2.png}
+\caption{Messaggi/secondo, byte medi per telemetria, nodi attivi e
+  self-consumption \emph{vs} import dalla rete.}\end{figure}
 
-\begin{subfigure}[t]{\linewidth}
-  \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard2.png}
-  \caption{Messaggi/secondo, byte medi per telemetria, nodi attivi e
-  self-consumption \emph{vs} import dalla rete.}
-\end{subfigure}
-
-\vspace{0.6em}
-\begin{subfigure}[t]{\linewidth}
-  \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard3.png}
-  \caption{Tabella di riepilogo per modalità di adattamento e \emph{state
-  timeline} dell'islanding per nodo.}
-\end{subfigure}
+\begin{figure}[H]
+\includegraphics[width=\linewidth]{images/grafana/baseline/dashboard3.png}
 \caption{Dashboard Grafana in regime normale (baseline), suddivisa in tre
-sezioni.}
-\label{fig:grafana}
-\end{figure}
+sezioni.}\end{figure}
+
+
 
 \subsection{Conclusioni}
+\label{sec:conclusioni}
 
-Il progetto realizza una comunità energetica P2P completa che soddisfa i
-requisiti del bando: doppio protocollo applicativo \textbf{MQTT + CoAP} con ruoli
-motivati e CoAP server \emph{e} client sul nodo; \textbf{registrazione dinamica}
-su entrambi i canali con id assegnato dalla cloud; \textbf{ML a bordo} che prende
-una decisione autonoma (la negoziazione anticipata); \textbf{Cloud App} Java con
-persistenza MySQL e control logic closed-loop; \textbf{input utente} via CLI;
-\textbf{bottone e LED}; encoding motivato; e due \textbf{meccanismi adattivi}
---- regolazione del data rate e filtering/aggregazione a bordo --- valutati
-con/senza adattamento, con dashboard \textbf{Grafana}. Il sistema è stato
-validato sia in Cooja sia su \textbf{hardware nRF52840} reale (5~prosumer +
-1~border router), con il closed-loop osservato end-to-end (un nodo in surplus
-viene abbinato dalla cloud, che gli passa l'indirizzo IPv6 reale del donatore, e
-lo scambio avviene via CoAP).
+Le valutazioni mostrano che i due meccanismi adattativi portano a un netto
+miglioramento delle prestazioni, seppure con compromessi diversi.
 
-A valle delle run finali, le conclusioni saranno completate con il
-\textbf{risultato quantitativo chiave} dei due meccanismi (dalle
-Tabelle~\ref{tab:res1}). Fra i possibili sviluppi: l'encoding
-binario \textbf{CBOR} come ulteriore riduzione di banda sotto congestione, la
-politica \texttt{RECIPROCITY} e la persistenza dell'allocatore di id.
+La \textbf{regolazione del data rate} è il meccanismo più efficace sul PDR:
+sotto stress questo crolla a $0{,}256$, ma con l'adattamento risale a $0{,}890$,
+prossimo al regime nominale. Il guadagno deriva direttamente dalla riduzione
+della frequenza di pubblicazione, che diminuisce la contesa sul canale e quindi
+le collisioni. Pur essendo molto efficace, questo meccanismo potrebbe non essere
+sempre applicabile in uno scenario reale, in quanto forzare la frequenza di tutti i 
+nodi sacrificherebbe la frequenza di telemetria richiesta da alcune utenze
+
+Il \textbf{filtering/aggregazione} agisce invece sul payload: i byte medi per
+telemetria scendono da $122$ a $82$ ($\approx -33\%$), con un recupero solo
+parziale del PDR ($0{,}637$).
+Il suo valore principale è che i nodi possono continuare a trasmettere a
+frequenza aumentata, pur con un \emph{delivery ratio} non perfetto.
+
+Entrambi i meccanismi comportano un \textbf{aumento della latenza} CoAP CON
+($214 \to 230 \to 300$~ms): momentaneo nel caso dell'\emph{adaptive rate},
+più marcato e continuativo con il filtering. Lo spike iniziale è probabilmente
+causato dai messaggi inviati dal cloud ai nodi.
+
+È inoltre interessante notare che i \textbf{messaggi/secondo} ricevuti dal cloud
+\emph{crescono} con l'adattamento ($1{,}59 \to 1{,}84 \to 1{,}91$): non perché i
+nodi pubblichino di più, ma perché --- ridotta la congestione --- una quota
+maggiore di pacchetti raggiunge effettivamente l'applicazione cloud.
+
+Per lo \textbf{Scenario 2 (isolamento di un nodo)} i meccanismi di rilevamento e
+recovery si comportano come atteso: il nodo silente viene marcato \texttt{FAILED}
+dopo $15$~s, escluso dal matching tramite la finestra di \emph{staleness}, e al
+rientro riottiene lo \textbf{stesso id} rientrando immediatamente nel matching.
+
+Nel complesso, l'architettura a due meccanismi \textbf{indipendenti e
+attivabili a runtime} si è rivelata efficace: il rate ripristina l'affidabilità,
+il filtering riduce il carico preservando la correttezza del bilancio
+energetico, e la possibilità di abilitarli separatamente (con flag tracciati in
+\texttt{metrics}) ha permesso di misurarne i contributi in isolamento e di
+confrontarli in Grafana a parità di durata e \emph{seed}.
