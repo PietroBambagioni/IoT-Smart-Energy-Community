@@ -1,187 +1,237 @@
 # Comunità Energetica Peer-to-Peer (IoT 2026)
 
-Comunità di 5 nodi *prosumer* simulati in **Cooja/Contiki-NG** (esame: 5 dongle nRF52840 + 1 border router): ogni nodo prevede a bordo
-(ML) il proprio surplus/deficit, pubblica telemetria via **MQTT** e negozia scambi di energia
-con i vicini via **CoAP**. Una **Cloud App Java** raccoglie i dati in **MySQL**, esegue il
-matching surplus↔deficit closed-loop, espone una **CLI** e alimenta **Grafana**.
+Questo progetto realizza una **comunità energetica peer-to-peer**: un insieme di cinque
+nodi *prosumer* che producono e consumano energia (pannelli fotovoltaici + carichi
+domestici) e che, invece di appoggiarsi sempre alla rete elettrica, si scambiano
+direttamente il surplus tra vicini. Ogni nodo prevede **a bordo** il proprio
+surplus/deficit con un modello di machine learning, pubblica la propria telemetria via
+**MQTT** e negozia gli scambi di energia con gli altri nodi via **CoAP**. Una **Cloud App
+in Java** raccoglie i dati in **MySQL**, decide gli abbinamenti surplus↔deficit con una
+logica closed-loop, espone una **CLI** per l'operatore e alimenta una **dashboard
+Grafana**.
 
-> Fonte di verità: [`Implementation_Plan_ComunitaP2P.md`](Implementation_Plan_ComunitaP2P.md)
-> (architettura §1, struttura §2, contratti §4, fasi §6). I path e i contratti lì definiti sono vincolanti.
-> Lo **stato di avanzamento** (✅/❌ per fase) è nella sezione dedicata del piano.
+Il sistema è stato sviluppato e validato in simulazione con **Contiki-NG/Cooja** ed è poi
+stato portato e provato end-to-end su **hardware reale**: cinque dongle **nRF52840** come
+prosumer più un dongle che fa da *border router* IPv6.
 
-## Stato (al 2026-06-25)
+## Come funziona
 
-- ✅ Scaffolding del repo (struttura §2) + `cloud/` Maven (ingest MQTT + control loop + CLI; `App` non più stub).
-- ✅ `db/schema.sql` con le 4 tabelle.
-- ✅ **Fase 1.1–1.2** — pipeline dati eseguita: `data/processed/nodes.parquet` + `firmware/prosumer/node_data.h` generati e verificati (5 nodi = Customer 157/75/24/300/3, mix ricco di PV in finestra estiva 2012-01). `prepare.py` filtra i 5 Customer **prima** del `melt` (fix memoria/OOM, picco RAM ~0.9 GB).
-- ✅ **Fase 1.3** — nodo minimo `firmware/prosumer/prosumer.c` (legge `node_data.h`, calcola e logga `net`) + `Makefile`/`project-conf.h`; logica verificata su host.
-- ✅ **Fase 1.4** — client MQTT sul nodo, **validato end-to-end in Cooja**: build + border router + `tunslip6` + Mosquitto → `mosquitto_sub` riceve `community/<id>/telemetry` in JSON (§4.1) con `seq` crescente. Procedura completa e troubleshooting in [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
-- ✅ **Fase 1.5** — simulazione Cooja a **2 nodi prosumer + border router**, **validata end-to-end**: `.csc` salvato (`firmware/prosumer/community-2nodes.csc`) → `mosquitto_sub` riceve in parallelo `community/1/telemetry` e `community/2/telemetry` con `seq` indipendenti.
-- ✅ **Fase 1.6** — `MqttIngest` (Paho) **validato end-to-end**: Cloud App Java (`cloud/`) si sottoscrive a `community/+/telemetry`, deserializza il JSON (Jackson) e inserisce in `measurements` via JDBC + HikariCP. Run con Mosquitto + MySQL: 4 telemetrie (2 nodi) → 4 righe in `measurements`; payload malformato scartato senza crash. (Task 0.4 ✅: DB `comunita` + 4 tabelle.)
-- ✅ **Fase 1.7** — pannello Grafana **"Net-load per nodo"** validato sul flusso reale mote→MQTT→cloud→MySQL→Grafana (due curve, una per nodo) → **milestone M1 raggiunta**. `grafana/docker-compose.yml` avvia Grafana; datasource MySQL + pannello creati nella UI (export `grafana/dashboard.json` da committare). Guida: [`docs/guida_test_1.7_grafana.md`](docs/guida_test_1.7_grafana.md). **Gotcha fuso**: `ts` salvato in **UTC** + datasource *Session timezone = UTC* (altrimenti "no data").
-- ✅ **Fase 2 completa (codice + build OK)** — CoAP server/client sul nodo + registrazione dinamica su **entrambi** i protocolli + Observe:
-  - **2.1–2.2** server CoAP: `/surplus`,`/soc` (GET), `/allocate` (POST,CON), `/source` (PUT,CON → **LED** grid/community/battery) in `firmware/prosumer/resources/`.
-  - **2.3** client CoAP: in deficit `negotiate_process` fa `GET /surplus` dei vicini + `POST /allocate` (CON, `min(deficit,surplus)`). **Fix neighbor table RPL**: gli indirizzi dei vicini si ricavano dalla *neighbor table* IPv6/RPL (prefisso /64 locale + IID del vicino), non più dall'IID Cooja → **portabile su nRF52840**.
-  - **2.4–2.5** registrazione dinamica: `community/registry` (MQTT) **+** `POST /registry` (CoAP, `register_process`) verso la cloud, stesso payload §4.1.
-  - **2.6** cloud: `MqttIngest` (registry) **+** `coap/RegistryResource` (Californium `CoapServer`) → upsert idempotente in `devices` (POJO `model/Device`); `App` avvia il CoAP server su `fd00::1:5683`.
-  - **2.7** ✅ **Observe `/surplus` validato a runtime** (sim 4 prosumer + BR): `EVENT_RESOURCE` push-on-delta; client `coap-client -L 17 -s` riceve le notifiche push. Guida: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
-  - Residui: test runtime negoziazione 2.3 fra 2 nodi e popolamento `devices` (2.6) lato cloud.
-- 🟡 **Fase 3 — anello cloud + CLI + ML a bordo** → milestone M3 quasi completa:
-  - **3.1** `control/ControlLogic.match()` matching greedy multi-donatore (test JUnit) + value object `model/NodeState`,`model/Allocation`.
-  - **3.2** policy commutabile `control/Policy` (`FAIRNESS`/`SOC`); `NodeState` += `soc` (test: la policy cambia l'allocazione).
-  - **3.3** invio comandi: `coap/CommandClient` (`PUT /source` → LED), `MqttIngest.publishStatus` (`community/<id>/status`), `control/Dispatcher`; `ControlLogic.decideSources` (servito→community/scoperto→grid, testato).
-  - **3.4** persistenza: `Db.upsertActuator` (tabella `actuators`) + `Db.latestStates` (filtro nodi stale).
-  - **3.7** loop end-to-end: `control/ControlLoop` schedulato in `App` (`control.loop_period_s`) — l'anello cloud è chiuso e cablato (`mvn package` → 9/9 test, jar).
-  - **3.5** ✅ CLI picocli `cli/Cli.java` (`set-policy`/`set-price`/`status`) su stdin nel processo cloud, oggetti vivi → effetto live; aggiunto `MqttIngest.publishPrice` (`community/price`).
-  - **3.6** ✅ ML a bordo: `ml/train.ipynb` (Colab, albero `max_depth=4`) + `ml/export_model.py` → `model.h`; `prosumer.c` calcola le feature da `node_data.h`, mette `cls` = **output del modello** in telemetria **e usa la previsione per DECIDERE** — se prevede deficit per il prossimo slot, negozia in **anticipo** (innesco autonomo `g_pred_cls == ML_DEFICIT`, non più il dato misurato → la predizione muove davvero il comportamento). Parità Python↔C **0/262800**, feature di bordo **0 mismatch su 3360 slot**. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
-  - **3.8** ✅ reazione del nodo a `community/<id>/status` (flusso *cloud-directed*: `RegistryResource`+`NodeAddressRegistry` imparano l'IPv6 reale → `get_from_addr` nello status → `prosumer.c` fa `parse_status` e negozia verso il donatore) + **watchdog** di fallback autonomo. Parsing validato su host. Guida: [`docs/guida_test_2.3_3.5_3.6.md`](docs/guida_test_2.3_3.5_3.6.md).
-  - **3.9** ✅ **id dinamico assegnato dalla cloud** (build firmware + Java OK; runtime Cooja da spuntare): per un **firmware identico su tutti i dongle** (esame: 5 prosumer nRF52840 + BR, scalabile a qualsiasi N), l'id non è più `(node_id-1)%N_NODES` (su hardware `node_id` viene dall'EUI-64 → collisione mod N → `client_id` MQTT duplicati → flapping) ma **assegnato dalla cloud** al `POST /registry` e ritornato nella risposta. Cloud: `coap/IdAllocator` (idempotente `IID→id`), `RegistryResource` assegna+ritorna l'id, `CommandClient`/`Dispatcher` usano l'**indirizzo reale** dal `NodeAddressRegistry` per `PUT /source`. Nodo (`prosumer.c`): boot riordinato (CoAP register → id in RAM → MQTT), retry/backoff, ri-registrazione su silenzio cloud. Dettaglio: [`docs/design_id_dinamico.md`](docs/design_id_dinamico.md).
-  - **Bottone** (override/islanding) ✅ e **decisione ML-driven** (negoziazione anticipata) ✅ — codice + verifica offline; runtime Cooja/dongle da spuntare.
-  - **Mancano**: la **build Java** (`mvn package` su JDK 17) e i **test runtime** end-to-end in Cooja (negoziazione 2.3, LED, `actuators`, bottone, negoziazione anticipata ML-driven).
-- ✅ **Batteria locale + LED giallo + bottone islanding + dataset PV-ricco** (2026-06-24): ogni nodo ha una **batteria** (`battery_dispatch`, gerarchia PV→batteria→comunità→rete; `BATT_CAP_WH=8000`, `soc` reale, `net` riportato = residuo); il **bottone** è un toggle di **islanding** (isola il nodo su PV+batteria, LED giallo / spento a batteria scarica); il **LED giallo** sul dongle si accende con `leds_single_on(LEDS_YELLOW)` (`LEDS_YELLOW` non è un colore nativo lì); il **dataset** è un mix ricco di PV in finestra estiva (`157,75,24,300,3`, `2012-01-05`). Con i dongle **accesi uno alla volta** i cicli giorno/notte si desincronizzano → tanto **verde** (P2P) e poco grid. `model.h` **ri-addestrato** sul nuovo dataset (`max_depth=4`, acc 0.855 vs baseline 0.851, parità 0/262800).
-- ✅ **ML (§5)** — notebook Colab `ml/train.ipynb` + `ml/export_model.py` → `model.h` (vedi Fase 3.6). ❌ **Fasi 4–5**: 2 scenari di stress + 2 meccanismi adattivi + Grafana con/senza adattamento; report/demo/zip.
+L'architettura è organizzata su tre piani che comunicano attraverso il tunnel IPv6 del
+border router (`tunslip6`).
 
-## Codice dei prof (`file_prof/`)
+**I nodi.** Ogni nodo legge una serie storica di generazione e consumo a 30 minuti,
+embeddata nel firmware come array C (`node_data.h`), e la fa scorrere in tempo accelerato.
+Ad ogni *slot* il nodo applica la propria gerarchia di dispacciamento
+**fotovoltaico → batteria → comunità → rete**: usa prima il sole, poi la batteria locale,
+poi cerca energia dai vicini e solo in ultima istanza ricade sulla rete. La batteria ha
+uno stato di carica (SoC) reale; condivide con la comunità solo l'eccesso oltre una
+riserva interna. Il `net` che il nodo dichiara è quindi il residuo *dopo* la batteria, cioè
+ciò che effettivamente offre o chiede alla comunità.
 
-`file_prof/` contiene i **lab dei docenti** (Righetti: Contiki-NG/Cooja/CoAP; Vallati: MQTT/ML/CoAP/Data). **Prima di implementare ogni fase, leggi il lab corrispondente e usalo come *base*** (senza inventare soluzioni strane o complicate; codice difendibile all'esame). Es.: sui nodi si usa `printf` (non `LOG_*`) ed `etimer`, come nei lab Righetti. Scelte decise: storage **MySQL**, cloud **Java**.
+Sul nodo gira anche un piccolo **albero di decisione** che prevede la classe del net-load
+dello slot successivo (surplus / neutro / deficit). Se il modello prevede un deficit che la batteria
+non riuscirà a coprire, il nodo avvia la negoziazione in anticipo, prima che il deficit
+si manifesti, cercando un donatore tra i vicini.
+
+Ogni nodo è insieme **client MQTT** (telemetria + registrazione) ed insieme server e
+client CoAP: espone le risorse `/surplus`, `/soc`, `/allocate`, `/source`, `/neighbors`
+e, quando è in deficit, interroga i vicini per ottenere energia. Un **bottone** fisico
+attiva l'*islanding* manuale (il nodo si isola e gira su fotovoltaico + batteria) e un
+**LED** segnala la sorgente attiva (rosso = rete, verde = comunità, giallo = batteria).
+
+**La Cloud App.** Scritta in Java (Maven), ingerisce la telemetria
+MQTT con Eclipse Paho e la salva in MySQL. Fa da directory dei dispositivi raccogliendo le
+registrazioni che arrivano sia via MQTT sia via CoAP (server `/registry` realizzato con
+Eclipse Californium). Il cuore è la **control logic**: legge lo stato più recente dei nodi,
+abbina i donatori ai richiedenti con un matching greedy multi-donatore (con politica di
+priorità commutabile a runtime), e attua le decisioni su due canali — pubblica
+un'istruzione di scambio su MQTT (`community/<id>/status`) e invia un `PUT /source` via CoAP
+per pilotare il LED dell'attuatore. Tutto questo è incapsulato in un ciclo schedulato che
+chiude l'anello di controllo. Una **CLI** (picocli) permette all'operatore di cambiare la
+politica, ispezionare lo stato dei nodi e indurre gli scenari di stress senza riavviare il
+sistema.
+
+**Persistenza e visualizzazione.** MySQL ospita quattro tabelle (`devices`,
+`measurements`, `actuators`, `metrics`); **Grafana** legge da MySQL e mostra il net-load
+per nodo e le metriche degli scenari di stress.
+
+## Scelte di progetto
+
+- **Due protocolli, ciascuno per ciò in cui è più adatto.** MQTT (publish/subscribe) per
+  la telemetria molti-a-uno verso la cloud e per i comandi broadcast; CoAP (request/response
+  su UDP, con *Observe* e messaggi confermabili) per la negoziazione punto-punto tra nodi e
+  per i comandi diretti agli attuatori. CoAP è usato sia lato server sia lato client.
+- **Registrazione dinamica** dei dispositivi su entrambi i protocolli, con la directory
+  persistita nel database. L'identità logica del nodo non è cablata nel firmware ma
+  **assegnata dalla cloud** alla prima registrazione (e derivata in modo stabile dall'EUI-64
+  del chip): così un unico firmware identico gira su tutti i dongle senza collisioni di id.
+- **ML a bordo.** Il modello è addestrato in Colab (`ml/train.ipynb`) ed esportato con
+  *emlearn* in una funzione C di soli confronti (`model.h`), così la decisione è presa sul
+  dispositivo. La parità tra inferenza Python e C è verificata campione per campione.
+- **Encoding.** JSON come default;
+- **Storage in MySQL** e **cloud in Java** (stack Paho + Californium).
+
+## Scenari di stress e meccanismi adattivi
+
+Il sistema viene messo sotto pressione in due condizioni — **congestione** della rete e
+**guasto/intermittenza** di un nodo — e risponde con due meccanismi adattivi, valutati
+*con* e *senza* adattamento su latenza, *packet delivery ratio* e numero di messaggi (il
+PDR è calcolato dai *gap* nei numeri di sequenza, cioè dalla consegna reale del canale).
+
+- **Connessione scaglionata** allo *startup*: i nodi non si connettono tutti nello stesso
+  istante (back-off esponenziale con jitter) e una watchdog sblocca le
+  connessioni MQTT rimaste appese. Affronta la congestione del *join* simultaneo, che sul
+  canale 802.15.4 condiviso è il punto più fragile.
+-  **Adaptative rate**: Quando il sistema si accorge di essere in una situazione di congestione
+  forza la frequenza di invio delle telemetrie a 2000 ms.
+- **Filtraggio e aggregazione della telemetria a bordo**: invio *send-on-delta* (si salta
+  lo slot se il net-load varia poco, con un cap di liveness), payload compatto e
+  aggregazione di generazione/consumo, in modo da ridurre il traffico senza perdere energia
+  nei conteggi. Sotto filtro la cloud resta la regista delle negoziazioni.
+
+## Contratti di comunicazione
+
+### Topic MQTT
+
+| Topic | Direzione | Contenuto |
+| --- | --- | --- |
+| `community/registry` | nodo → cloud | registrazione (boot) |
+| `community/<id>/telemetry` | nodo → cloud | telemetria periodica, con `seq` monotòno  |
+| `community/<id>/status` | cloud → nodo | comando di matching: con chi scambiare, indirizzo e quantità |
+| `community/slot`, `community/filter` | cloud → nodi | leve adattive |
+
+
+### Risorse CoAP
+
+Sul nodo (server): `/surplus` (GET, *Observable*, `>0` offre / `<0` chiede), `/soc` (GET),
+`/allocate` (POST, CON), `/source` (PUT, CON → LED), `/neighbors` (GET, diagnostica). Sulla
+cloud (server): `/registry` (POST → assegna e restituisce l'id del nodo). Il nodo è anche
+client: in deficit fa `GET /surplus` di un vicino e poi `POST /allocate`.
+
+**Tabelle MySQL** (`db/schema.sql`): `devices`, `measurements`, `actuators`, `metrics`, con
+`measurements.net_load = GC + CL − GG`.
 
 ## Struttura del repository
 
-```
-data/        pipeline dati offline (prepare.py) + parquet/header generati
+```text
+data/        pipeline dati offline (prepare.py) + csv generati
 ml/          notebook Colab (train.ipynb) + export_model.py → model.h
-firmware/    nodi Cooja (prosumer/) + border router
-cloud/       Cloud App Java/Maven (MQTT ingest, CoAP server/client, control logic, CLI)
+prosumer/    codice nodi
+cloud/       Cloud App Java/Maven (ingest MQTT, server/client CoAP, control logic, CLI)
 db/          schema.sql (MySQL)
-grafana/     docker-compose.yml (Grafana) + dashboard.json (export del pannello)
-experiments/ config Cooja + risultati per i 2 scenari di stress
-docs/        report + scaletta demo
-file_prof/   lab dei docenti (riferimento da seguire, NON codice del progetto)
+grafana/     docker-compose.yml + dashboard.json (export dei pannelli)
 ```
 
 ## Prerequisiti
 
-- Contiki-NG + toolchain, Cooja
+- Contiki-NG con toolchain ARM e Cooja
 - Mosquitto (broker MQTT)
 - JDK 17+ e Maven
 - MySQL 8
 - Grafana
-- Python 3.10+ con `pandas`, `pyarrow`, `scikit-learn` (pipeline dati offline + training del modello/notebook)
+- Python 3.10+ con `pandas`, `pyarrow`, `scikit-learn`, `emlearn` (pipeline dati e training)
 
-## Avvio rapido (work in progress — vedi Fasi nel piano)
+## Avvio
 
-> 🧪 **Test end-to-end in Cooja**: tutti i comandi di bring-up + gli smoke test per ogni feature (Fasi 1→3), in un'unica sequenza copia-incolla, sono in **[`docs/runbook_cooja.md`](docs/runbook_cooja.md)**. Le sezioni sotto sono il quickstart per-componente; le guide per-fase (linkate in fondo al runbook) hanno il dettaglio.
+### 1. Dati
 
-### 1. Dati ✅
-I 3 CSV annuali Ausgrid sono in `data/raw/`. Genera gli artefatti con:
+I tre CSV annuali Ausgrid sono in `data/raw/`. La pipeline genera due artefatti, il dataset
+per il training e l'header C embeddato nel firmware:
+
 ```bash
 pip install pandas pyarrow
 python data/prepare.py --raw data/raw --out data/processed
-# genera data/processed/nodes.parquet e firmware/prosumer/node_data.h
 ```
-Note:
-- `prepare.py` **auto-rileva l'header** dei CSV (i file reali hanno una riga di banner prima dell'header).
-- I 5 nodi sono **fissati** (`--customers 157,75,24,300,3`, default — mix ricco di PV: 3 donatori + 2 richiedenti) su una **finestra estiva** (`--start 2012-01-05`, default; `--start ''` per l'inizio dell'asse comune), filtrati **prima** del `melt`. `node_data.h` è **committato** (il compagno lo ha senza rigenerarlo); `nodes.parquet` resta **gitignorato**. Entrambi si rigenerano con questo comando. *(La scelta precedente era invernale e PV-povera → grid-dominante; dettaglio in [`docs/scelta_nodi_dataset.md`](docs/scelta_nodi_dataset.md).)*
-- Il melt su tutti i ~300 Customer (~39M righe) andava in **OOM**: ora il filtro pre-melt lo evita (picco RAM ~0.9 GB), con output identico.
 
-### 1b. Modello ML a bordo ✅
-La `cls` è decisa **a bordo** da `firmware/prosumer/model.h` (albero esportato con **emlearn**, lo strumento del LAB 02): il nodo prevede la classe del prossimo net-load, la pubblica in telemetria **e la usa per decidere** — previsione di deficit ⇒ negoziazione anticipata (la predizione governa un comportamento, non è solo un campo del payload). Rigeneralo da CLI oppure dal notebook Colab:
+I cinque nodi sono fissati su un sottoinsieme di clienti ricco di fotovoltaico (tre
+donatori netti + due richiedenti) in una finestra estiva, così che ci sia surplus reale da
+scambiare. `prepare.py` rileva automaticamente l'header dei CSV (che hanno una riga di
+banner iniziale) e filtra i cinque clienti *prima* del *melt*, evitando l'esaurimento di
+memoria. `node_data.h` è versionato (il firmware si compila senza rigenerarlo);
+
+### 2. Modello ML
+
+La classe del net-load è decisa a bordo da `prosumer/model.h`, un albero esportato
+con *emlearn*. Si rigenera dal notebook Colab oppure da riga di comando:
+
 ```bash
 pip install pandas scikit-learn emlearn
 python ml/export_model.py --csv data/processed/nodes.csv --out-h ml/model.h --also firmware/prosumer/model.h
-# oppure: apri ml/train.ipynb in Colab, esegui tutto, scarica model.h in firmware/prosumer/
 ```
-`model.h` è **committato** (il firmware builda senza rigenerarlo). Parità Python↔C verificata (**0/262800** campioni), feature di bordo 0 mismatch su 3360 slot.
 
-### 2. Database
+`model.h` è versionato; la parità tra inferenza Python e C è verificata su tutti i campioni.
+
+### 3. Database
+
 ```bash
 mysql -u <user> -p < db/schema.sql
 ```
 
-### 3. Cloud App
+### 4. Cloud App
+
 ```bash
 cd cloud
-mvn -q compile        # build
-mvn test              # JUnit ControlLogicTest (matching/policy/sorgenti)
-mvn package           # genera il jar eseguibile
-java -jar target/cloud-0.1.0.jar   # ingest MQTT→MySQL + CoAP /registry + control loop + CLI — tienilo attivo (terminale interattivo) durante la sim
+mvn package                          # build + test JUnit
+java -jar target/cloud-0.1.0.jar     # ingest MQTT→MySQL, server CoAP /registry, control loop, CLI
 ```
-La control logic legge la **policy** e la cadenza dalla sezione `control:` di `cloud/src/main/resources/config.yaml`
-(`policy: FAIRNESS|SOC|RECIPROCITY`, `loop_period_s`, `stale_timeout_s`); per i comandi CoAP (`PUT /source`) usa l'**indirizzo reale** del nodo appreso dalla registrazione (`NodeAddressRegistry`, Fase 3.9 — non più la convenzione `coap.node_prefix`, ora legacy).
-Con la Cloud App in un **terminale interattivo**, la **CLI (3.5)** accetta: `set-policy <fairness|soc|reciprocity>` (live), `set-price <v>` (pubblica `community/price`), `status` (policy + stato nodi), `quit`.
 
-### 4. Nodi Cooja
-Nodo `prosumer` in `firmware/prosumer/`: legge `node_data.h`, calcola `net` (Fase 1.3) e
-**pubblica la telemetria via MQTT** su `community/<id>/telemetry` in JSON (Fase 1.4, modulo `mqtt`).
-Build per Cooja (richiede Contiki-NG):
+Va tenuta in esecuzione durante la simulazione: è lei a popolare `measurements` (quindi
+Grafana) e ad attuare il controllo. Politica e cadenza del loop si configurano in
+`cloud/src/main/resources/config.yaml`. In un terminale interattivo la CLI accetta, tra gli
+altri, `set-policy <fairness|soc|reciprocity>`, `status` e i comandi per indurre gli
+scenari di stress.
+
+### 5. Nodi in Cooja
+
 ```bash
 cd firmware/prosumer
-make TARGET=cooja      # override percorso: make TARGET=cooja CONTIKI=/path/contiki-ng
+make TARGET=cooja          
 ```
-Border router stock `rpl-border-router` + `tunslip6` (prefisso `fd00::/64`; su macOS scegli una unit
-`utun` libera, es. `-t utun11`); gate di sanity: `ping6 fd00::202:2:2:2` (l'indirizzo lo stampa il BR
-nei log `Server IPv6 addresses`). Avvia Mosquitto con un listener esplicito
-(`printf 'listener 1883 ::\nallow_anonymous true\n' > /tmp/mosq-iot.conf; mosquitto -v -c /tmp/mosq-iot.conf`):
-il nodo si connette a `[fd00::1]:1883`, mentre dall'host verifichi con `mosquitto_sub -h ::1 -t 'community/#' -v`
-(da host usa `::1`, **non** `fd00::1`).
 
-Per la **simulazione a 2 nodi** (Fase 1.5) apri in Cooja la scena salvata
-`firmware/prosumer/community-2nodes.csc` (2 prosumer id 1,2 + border router id 3; Serial Socket
-SERVER porta 60001 già configurato): `mosquitto_sub` riceve in parallelo `community/1` e `community/2`.
-Guida completa e troubleshooting: [`docs/guida_test_1.4_mqtt.md`](docs/guida_test_1.4_mqtt.md).
-
-Dalla **Fase 2** il nodo è anche **server CoAP** (risorse in `firmware/prosumer/resources/`):
-`/surplus`,`/soc` (GET, `/surplus` **Observable**), `/allocate` (POST,CON), `/source` (PUT,CON → LED grid/community/battery),
-ed è anche **client CoAP** (in deficit negozia coi vicini) e fa `POST /registry` alla cloud al boot, **da cui riceve l'id** assegnato (Fase 3.9 — firmware identico su tutti i dongle, id non cablato).
-Provale da host con **libcoap** `coap-client` — **sempre `-L 17`** (disattiva il `Request-Tag` che Contiki rifiuterebbe con `4.00 Bad Request`) e URL **tra apici** (in zsh le `[...]` sono un glob):
+Si usano il border router stock `rpl-border-router` con `tunslip6` e Mosquitto avviato con
+un listener IPv6 esplicito. Il nodo è server CoAP (risorse in `firmware/prosumer/resources/`)
+e client CoAP, e si registra alla cloud al boot ricevendo da essa il proprio id. Le risorse
+si provano da host con `coap-client` (libcoap), ricordando l'opzione `-L 17` e di mettere
+l'URL tra apici:
 
 ```bash
-coap-client -m get -L 17 'coap://[<ip-nodo>]/surplus'
-coap-client -m get -L 17 -s 120 'coap://[<ip-nodo>]/surplus'              # Observe (push, 2.7)
-coap-client -m put -L 17 -e 'source=community' 'coap://[<ip-nodo>]/source'   # → LED verde
+coap-client -m get  -L 17 'coap://[<ip-nodo>]/surplus'
+coap-client -m get  -L 17 -s 120 'coap://[<ip-nodo>]/surplus'             # Observe (push)
+coap-client -m put  -L 17 -e 'source=community' 'coap://[<ip-nodo>]/source'
 coap-client -m post -L 17 -e 'from=3&to=1&amount=0.2' 'coap://[<ip-nodo>]/allocate'
 ```
 
-> **Gotcha collisione prefisso `fd00::/64`**: se la LAN dell'host usa già `fd00::/64` (border router Thread/Matter), ping/CoAP verso i nodi escono su `en0` invece che nel tunnel → tutti irraggiungibili. Per questo gli script demo usano `fd11::/64` di **default**. Procedura completa nel test Observe: [`docs/guida_test_2.7_observe.md`](docs/guida_test_2.7_observe.md).
+### 6. Hardware reale (dongle nRF52840)
 
-### 4b. Hardware reale (dongle nRF52840) — bring-up automatico
-
-Per l'esame i nodi girano su **5 dongle nRF52840 + 1 border router**. Lo script orchestra tutta la catena (pulizia → Mosquitto → flash di **un** BR → tunnel `tunslip6` → Cloud App → flash dei prosumer), fermandosi ai prompt di **RESET/DFU** fisici:
+I nodi girano su cinque dongle nRF52840 più un border router. Lo script di bring-up
+orchestra l'intera catena (Mosquitto → flash del border router → tunnel → Cloud App → flash
+dei prosumer), fermandosi ai prompt di RESET/DFU fisici:
 
 ```bash
-scripts/demo_up.sh                 # prefisso fd11::1/64 di default (no collisione fd00)
-BR_PORT=/dev/cu.usbmodemXXXX scripts/demo_up.sh   # riprendi senza riflashare il BR
-scripts/demo_services.sh           # solo servizi host (BR/prosumer già flashati)
-scripts/demo_up.sh stop            # spegne tutto (log/PID in /tmp/community-demo/)
+scripts/demo_up.sh                  # prefisso fd11::1/64 di default
+scripts/demo_services.sh            # solo i servizi host (dongle già programmati)
+scripts/demo_up.sh stop             # spegne tutto
 ```
 
-`demo_up.sh` riflasha i prosumer con `CLOUD_HOST="$PREFIX_ADDR"`, quindi firmware/tunnel/bind CoAP restano coerenti con la singola variabile `PREFIX`. **Accendi/inserisci i dongle UNO ALLA VOLTA** (aspetta `mqtt=1` + `seq` crescente): evita la congestione al join *e* desincronizza i cicli giorno/notte → scambio P2P (LED verdi) reale. Guida: [`docs/guida_test_hardware_dongle.md`](docs/guida_test_hardware_dongle.md).
+Conviene accendere i dongle **uno alla volta**: questo evita la congestione del join
+simultaneo e desincronizza i cicli giorno/notte dei nodi, facendo emergere uno scambio P2P
+reale tra i prosumer.
 
-### 5. Grafana ✅ (Fase 1.7 — milestone M1)
+### 7. Grafana
 
-La dashboard legge da **MySQL**, quindi serve la **Cloud App in esecuzione** (sezione 3) che popola `measurements`.
+La dashboard legge da MySQL, quindi richiede la Cloud App in esecuzione.
 
 ```bash
 cd grafana
-docker compose up -d   # Grafana 11 → http://localhost:3000 (admin/admin)
+docker compose up -d   # → http://localhost:3000 (admin/admin)
 ```
 
-Nella UI: aggiungi il datasource **MySQL** (`host.docker.internal:3306`, db/user/pwd `comunita`) e imposta **Session timezone = `UTC`**; crea un pannello *Time series* con
+Nel datasource MySQL va impostato **Session timezone = UTC** (gli istanti sono salvati in
+UTC), altrimenti i pannelli non mostrano dati. Una nota importante sui fusi e sul resto del
+setup è nelle guide in `docs/`.
 
-```sql
-SELECT ts AS time, CONCAT('node ', node) AS metric, net_load AS value
-FROM measurements WHERE $__timeFilter(ts) ORDER BY ts
-```
+## Dataset e licenza
 
-e **Connect null values = Always**. Esporta poi la dashboard in `grafana/dashboard.json`.
-Dettagli e troubleshooting (fuso/"no data", linee spezzate, grant MySQL): [`docs/guida_test_1.7_grafana.md`](docs/guida_test_1.7_grafana.md).
+Ausgrid — **Solar home electricity data**, licenza **CC BY 3.0 AU**. Il notebook
+`ml/train.ipynb` riporta riferimento, link e licenza del dataset.
 
-## Dataset & licenza
-
-Ausgrid **Solar home electricity data** — licenza **CC BY 3.0 AU**.
-Il notebook `ml/train.ipynb` riporta riferimento, link e licenza (requisito di consegna).
-
-## Lingua
-
-Documentazione e commenti in **italiano**; inglese solo dove imposto dal codice
-(identificatori, chiavi di protocollo, SQL).
