@@ -1,5 +1,5 @@
 # Fdb version 4
-["pdflatex"] 1782631205.65542 "/Users/pietrobambagioni/VSCode Projects/Uni/Smart-Energy-Community/documentazione_latex/main.tex" "main.pdf" "main" 1782631207.24932 0
+["pdflatex"] 1782632018.54157 "/Users/pietrobambagioni/VSCode Projects/Uni/Smart-Energy-Community/documentazione_latex/main.tex" "main.pdf" "main" 1782632020.14935 0
   "/Users/pietrobambagioni/VSCode Projects/Uni/Smart-Energy-Community/documentazione_latex/main.tex" 1782555825.54144 2286 d5b58d4e90612b7650e3745644ac037e ""
   "/usr/local/texlive/2026/texmf-dist/fonts/enc/dvips/cm-super/cm-super-t1.enc" 1136849721 2971 def0b6c1f0b107b3b936def894055589 ""
   "/usr/local/texlive/2026/texmf-dist/fonts/enc/dvips/cm-super/cm-super-ts1.enc" 1136849721 2900 1537cc8184ad1792082cd229ecc269f4 ""
@@ -217,7 +217,7 @@
   "/usr/local/texlive/2026/texmf-var/fonts/map/pdftex/updmap/pdftex.map" 1782557318 5573038 b99aad5e4898a9034e953632f940512b ""
   "/usr/local/texlive/2026/texmf-var/web2c/pdftex/pdflatex.fmt" 1782557257 3636769 3ce1c7342061c09950818ce12a3997eb ""
   "/usr/local/texlive/2026/texmf.cnf" 1774209515 577 648cd9f92f9c0eac486f4c71c85cfbbe ""
-  "chapters/a.tex" 1782631161.44638 7629 a146fdfbf381dbc638e3fbe1459f0af2 ""
+  "chapters/a.tex" 1782632018.345 7630 709bb484f950ed5d9da0d1f273f24b19 ""
   "chapters/b.tex" 1782631078.1103 13520 5d37e4cbe2d9c231529a665222e30b85 ""
   "chapters/c.tex" 1782631203.7791 10747 a933927db595723704170ea28e5f457b ""
   "images/grafana/baseline/dashboard1.png" 1782562948.10196 416949 22ad72993bb5cc33ee723b97a18caddd ""
@@ -226,10 +226,10 @@
   "images/grafana/congestione_filtering/Filtering_byte_payload.png" 1782555825.53039 62466 5f29d7ed79f298e1c917159c4ddc6f1c ""
   "images/grafana/congestione_rate/Rate_PDR.png" 1782555825.53326 95147 01ebf4eb3648f11d9ba5d773626fbefe ""
   "images/logo.png" 1782488907.22949 411604 db53dc1ffde76eb2e68a5f4f17200a29 ""
-  "main.aux" 1782631207.14564 7806 b7b2650cb01173cef9fef4844abe628d "pdflatex"
-  "main.out" 1782631207.14685 3773 7ca725115036ad4a18f2306e21a58fce "pdflatex"
+  "main.aux" 1782632020.04282 7806 b7b2650cb01173cef9fef4844abe628d "pdflatex"
+  "main.out" 1782632020.04398 3773 7ca725115036ad4a18f2306e21a58fce "pdflatex"
   "main.tex" 1782555825.54144 2286 d5b58d4e90612b7650e3745644ac037e ""
-  "main.toc" 1782631207.14705 2609 4086141bf43e93e8cbf2a77209a69900 "pdflatex"
+  "main.toc" 1782632020.04416 2609 4086141bf43e93e8cbf2a77209a69900 "pdflatex"
   (generated)
   "main.aux"
   "main.log"
