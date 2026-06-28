@@ -83,25 +83,26 @@ Ogni nodo è \textbf{insieme server e client} CoAP: espone le proprie risorse e,
 \label{tab:coap}
 \end{table}
 
+\newpage
 \textbf{Flusso di negoziazione (il nodo come client).} Quando un nodo prevede un deficit che la batteria non copre (autonomo) oppure riceve un comando \texttt{status} (\emph{cloud-directed}), il \texttt{negotiate\_process}: 
 
-(1)~individua il donatore, ovvero l'indirizzo \texttt{get\_from\_addr} ricevuto nello status, oppure un vicino dalla neighbor table RPL; 
-
-(2)~fa \texttt{GET /surplus} (CON) verso il donatore; 
-
-(3)~se il surplus è positivo, invia \texttt{POST /allocate} (CON) con il comando\\ \texttt{from=<donatore>\&to=<me>\&amount=min(deficit, surplus)}; 
-
-(4)~il donatore registra lo scambio e risponde \texttt{2.04} OK. Le operazioni critiche viaggiano \textbf{confirmable} (ritrasmesse se perse) e l'RTT del CON è anche la metrica di latenza (Sezione~\ref{sec:valutazione}).
+\begin{enumerate}
+    \item individuare il donatore, ovvero l'indirizzo \texttt{get\_from\_addr} ricevuto nello status, oppure un vicino dalla neighbor table RPL; 
+    \item fa \texttt{GET /surplus} (CON) verso il donatore; 
+    \item se il surplus è positivo, invia \texttt{POST /allocate} (CON) con il comando\\ \texttt{from=<donatore>\&to=<me>\&amount=min(deficit, surplus)}; 
+    \item il donatore registra lo scambio e risponde \texttt{2.04} OK. 
+\end{enumerate}
+Le operazioni critiche viaggiano \textbf{confirmable} (ritrasmesse se perse) e l'RTT del CON è anche la metrica di latenza (Sezione~\ref{sec:valutazione}).
 
 \subsection{Registrazione dinamica dei dispositivi}
 
 La directory dei dispositivi (\texttt{devices}) si popola dinamicamente al boot su \textbf{entrambi} i canali: via MQTT con il topic di registrazione \texttt{community/registry} e via CoAP con \texttt{POST /registry} verso il cloud, che agisce da \textbf{CoAP server di registrazione}.
 
-L'\textbf{id logico del nodo è assegnato dal cloud}, anziché essere definito in modo statico: al \texttt{POST /registry} il cloud lo deriva dall'IID/EUI-64 del \emph{source address} (stabile per chip) tramite \texttt{IdAllocator} e lo restituisce nella risposta. Questo consente di flashare un \textbf{firmware identico su tutti i dongle} evitando collisioni di id, riscontrata sperimentalmente con 5~prosumer registrati con id distinti e stabili.
+L'\textbf{id logico del nodo è assegnato dal cloud}, anziché essere definito in modo statico: al \texttt{POST /registry} il cloud lo deriva dall'IID/EUI-64 del \emph{source address} (stabile per chip) tramite \texttt{IdAllocator} e lo restituisce nella risposta. Questo consente di flashare un \textbf{firmware identico su tutti i dongle} evitando collisioni di id, proprietà verificata sperimentalmente con 5~prosumer registrati con id distinti e stabili.
 
 \subsection{Encoding motivato}
 
-L'encoding di default è \textbf{JSON}, con chiavi corte e stabili (\texttt{net}, \texttt{gen}, \texttt{cons}, \texttt{soc}, \texttt{seq}): leggibile in fase di sviluppo/debug e direttamente ispezionabile. Per il caso d'uso (nodi vincolati e, sotto stress, canale radio congestionato) si prevede \textbf{CBOR} come \textbf{alternativa binaria}: la rappresentazione binaria riduce i byte per messaggio conservando il medesimo schema dei dati ed evitando di dover implementare logiche di parsing differenti. La scelta è quindi \emph{use-case driven}: JSON per la chiarezza in regime normale, CBOR per ridurre l'occupazione di banda durante la congestione (Sezione~\ref{sec:scenario1}).
+L'encoding è \textbf{JSON}, con chiavi corte e stabili (\texttt{net}, \texttt{gen}, \texttt{cons}, \texttt{soc}, \texttt{seq}): leggibile in fase di sviluppo/debug e direttamente ispezionabile. La scelta è \emph{use-case driven}: per nodi a risorse limitate un formato testuale con poche chiavi mantiene il payload contenuto senza complicare il parsing. La riduzione dei byte si ottiene con il \textbf{payload compatto} del filtering (Sezione~\ref{sec:scenario1}), che omette i campi non essenziali conservando lo stesso schema JSON.
 
 \subsection{Cloud Application: ingest, control logic, CLI}
 

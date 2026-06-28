@@ -96,10 +96,10 @@
 
 **Requisiti coperti:** registrazione dinamica MQTT **+** CoAP → directory nel DB.
 
-### B.6 Encoding motivato (JSON / CBOR) ✅  *(~0,25 pag)*
+### B.6 Encoding motivato (JSON) ✅  *(~0,25 pag)*
 **Argomenti:**
 - Default **JSON**, chiavi corte e stabili (`net`,`gen`,`cons`,`soc`,`seq`): leggibile, ispezionabile con `mosquitto_sub`.
-- **CBOR come leva adattiva** sotto congestione (Content-Format `50` JSON / `60` CBOR): meno byte, stesso schema chiavi → parser non riscritto. Scelta **use-case driven** → richiamata in C.2.
+- La riduzione di byte sotto congestione si ottiene col **payload compatto del filtering** (meno campi), non con un encoding binario.
 
 **Requisiti coperti:** *"Data should be encoded in a format that might depend on the use-case… selection motivated"*.
 
@@ -132,7 +132,7 @@
 **Argomenti:**
 - **Come si induce:** alto rate di telemetria + **burst sincronizzato** al cambio di `community/price` (tutti reagiscono insieme).
 - **Cosa si osserva senza adattamento:** msg/sec esplode, PDR cala, latenza CoAP sale.
-- **Meccanismo adattivo 1:** rate dinamico / send-on-delta (+ **backoff esponenziale + jitter + watchdog MQTT** già in firmware) (+ CBOR opzionale).
+- **Meccanismo adattivo 1:** rate dinamico / send-on-delta (+ **backoff esponenziale + jitter + watchdog MQTT** già in firmware).
 - **Atteso con adattamento:** congestione e msg/sec scendono, PDR recupera, qualità della decisione vicino alla baseline.
 - 🟡 **DA INSERIRE:** tabella risultati + grafico Grafana **con/senza** (msg/s, PDR, latenza).
 
@@ -156,7 +156,7 @@
 **Argomenti:**
 - Sintesi dei requisiti soddisfatti (MQTT+CoAP, registrazione, ML che decide, cloud+MySQL+control loop, CLI, bottone+LED, encoding, Grafana), validati in Cooja e su hardware nRF52840.
 - 🟡 **Risultato chiave quantitativo** dei due meccanismi adattivi (dalle run §C.2–C.3).
-- Limiti e sviluppi futuri (es. CBOR pieno, persistenza allocatore id).
+- Limiti e sviluppi futuri (es. persistenza allocatore id).
 
 ### Riferimenti ✅
 - **Ausgrid — Solar home electricity data**, licenza **CC BY 3.0 AU** (link + mirror GitHub).

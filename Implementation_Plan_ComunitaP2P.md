@@ -16,7 +16,7 @@
 2. **MQTT per telemetria molti-a-uno, CoAP per negoziazione punto-punto e comandi.** Coerente col bando: pub/sub per il flusso continuo; request/response RESTful (CON + Observe) per scambio fra pari e attuazione puntuale.
 3. **Dati embeddati nel firmware** come array C per nodo (periodo rappresentativo accelerato), così la simulazione è autocontenuta e riproducibile, senza dipendere da feed esterni.
 4. **ML addestrato in Colab, portato a bordo in forma leggera** (albero decisionale poco profondo → cascata di `if/else` in C, oppure soglie/coefficienti). La *decisione* è presa sul nodo.
-5. **Encoding JSON di default, CBOR come leva adattiva** sotto congestione.
+5. **Encoding JSON**, motivato dal caso d'uso.
 
 **Definizione di "fatto" del progetto** = tutti i requisiti della §13 verdi + demo da 15 min ripetibile + report ≤10 pagine + notebook Colab con riferimento dataset, consegnati ≥4 giorni prima dell'esame.
 
@@ -138,7 +138,7 @@
 | Nodi | Contiki-NG, piattaforma `cooja` | MQTT client + CoAP (`coap` module, ex-Erbium) |
 | Rete | RPL + 6LoWPAN, `rpl-border-router` + `tunslip6` | prefisso `fd00::/64` |
 | Broker | Mosquitto | in ascolto su indirizzo raggiungibile via tun |
-| Cloud | Java 17 (Maven): `Eclipse Paho` (MQTT client), `Eclipse Californium` (CoAP server+client, Observe, CON), `MySQL Connector/J` + `HikariCP`, `Jackson` (JSON + CBOR), `picocli` (CLI) | Californium e Paho gestiscono il proprio threading (callback) → niente async esplicito |
+| Cloud | Java 17 (Maven): `Eclipse Paho` (MQTT client), `Eclipse Californium` (CoAP server+client, Observe, CON), `MySQL Connector/J` + `HikariCP`, `Jackson` (JSON), `picocli` (CLI) | Californium e Paho gestiscono il proprio threading (callback) → niente async esplicito |
 | DB | MySQL 8 | 4 tabelle (§4.4) |
 | UI | Grafana + datasource MySQL | pannelli con/senza adattamento |
 | ML | Colab: `pandas`, `scikit-learn`, `matplotlib` | export modello → header C |
@@ -171,7 +171,7 @@ comunita-p2p/
 │   │   └── Makefile
 │   └── border-router/             # rpl-border-router (di norma quello stock)
 ├── cloud/                         # SERVIZIO CLOUD RUNTIME — Java/Maven
-│   ├── pom.xml                    # dipendenze: Paho, Californium, Jackson(+CBOR), Connector/J, HikariCP, picocli
+│   ├── pom.xml                    # dipendenze: Paho, Californium, Jackson, Connector/J, HikariCP, picocli
 │   └── src/main/
 │       ├── java/com/comunita/
 │       │   ├── App.java                    # main: avvia MQTT sub + CoAP server + control loop
@@ -186,7 +186,7 @@ comunita-p2p/
 │       │   ├── metrics/Metrics.java        # PDR, latenza, msg/s, self-consumption, import
 │       │   ├── db/Db.java                   # JDBC + HikariCP + DAO
 │       │   ├── cli/Cli.java                 # picocli (policy, ruoli, islanding, prezzo)
-│       │   ├── codec/Codec.java            # JSON/CBOR via Jackson (switch runtime)
+│       │   ├── codec/Codec.java            # placeholder (encoding JSON)
 │       │   └── model/                       # POJO: Telemetry, Device, Allocation, ActuatorState
 │       └── resources/config.yaml
 ├── db/
@@ -259,8 +259,7 @@ Il requisito "**CoAP sia server sia client**" è soddisfatto: ogni nodo *espone*
 ### 4.3 Schema messaggi e encoding
 
 - **JSON** di default (leggibilità/debug).
-- **CBOR** (`jackson-dataformat-cbor` lato cloud, encoder compatto lato nodo) attivato sotto congestione: stesse chiavi, ~40–60% in meno di byte. La selezione è runtime (header/flag o Content-Format CoAP `60` per CBOR vs `50` per JSON).
-- Mantenere chiavi corte e stabili (`net`, `gen`, `cons`, `soc`, `seq`) per non riscrivere il parser quando si passa a CBOR.
+- Mantenere chiavi corte e stabili (`net`, `gen`, `cons`, `soc`, `seq`).
 
 ### 4.4 Schema database (DDL minimo)
 
@@ -455,7 +454,7 @@ Dettaglio in §7–§8. Output: 4 run (2 scenari × con/senza adattamento) con m
 | # | Task | Done quando |
 |---|---|---|
 | ❌ 4.1 | Scenario 1 (congestione) riproducibile + misura latenza/PDR/msg-rate | run baseline registrato in `metrics` |
-| ❌ 4.2 | Meccanismo adattivo 1 (rate dinamico/send-on-delta + CBOR) | run "con adattamento" registrato |
+| ❌ 4.2 | Meccanismo adattivo 1 (rate dinamico/send-on-delta) | run "con adattamento" registrato |
 | ❌ 4.3 | Scenario 2 (guasto/intermittenza) riproducibile + rilevamento guasto | nodo spento → cloud lo marca stale |
 | 🟡 4.4 | Meccanismo adattivo 2 = **filtering/aggregation a bordo** (`community/filter`: send-on-delta + payload compatto + aggregazione gen/cons + sweep P2P off) | **codice fatto** (firmware + cloud), run con/senza da registrare |
 | ❌ 4.5 | Pannelli Grafana finali con le due curve (con/senza) per ogni metrica | dashboard completa esportata |
@@ -491,11 +490,10 @@ Salvare ogni campione in `metrics` con `scenario` e `adaptive` (booleano) → qu
 
 - **Come indurla:** alzare il rate di telemetria via `set-slot <ms>` (CLI → `community/slot`, default 2000 → es. 500 = 4× il traffico, **sincronizzato** su tutti i nodi); oppure l'accensione **simultanea** dei dongle (join storm, vedi sotto). Opzionale: ridurre la banda/aumentare i nodi.
 - **Cosa si osserva senza adattamento:** msg/sec esplode, PDR cala, latenza dell'handshake CoAP sale.
-- **Meccanismo adattivo 1 (rate dinamico + send-on-delta + CBOR):**
+- **Meccanismo adattivo 1 (rate dinamico + send-on-delta):**
   - i nodi **stabili** (bassa varianza recente di `net`) diradano la telemetria (intervallo ×k);
   - i nodi **vicini a una transizione** surplus↔deficit la infittiscono (÷k);
   - in alternativa/aggiunta **send-on-delta**: pubblica solo se `|net - net_inviato| > δ` oppure se cambia la classe, con heartbeat minimo;
-  - sotto congestione si passa a **CBOR** per ridurre i byte.
 - **Atteso con adattamento:** msg/sec e congestione scendono, PDR recupera, mentre la **qualità della decisione** (self-consumption / correttezza del matching) resta vicina alla baseline senza stress.
 - **Variante reale già osservata + meccanismo già in firmware (2026-06-24):** all'accensione **simultanea** dei dongle la congestione si concentra al *join* (join storm RPL + handshake TCP/MQTT contemporanei sul canale 802.15.4 e sul BR unico) → i nodi marginali restano `mqtt=0` (buffer TCP incastrato, vedi gotcha hardware nella sezione "Stato di avanzamento"). Mitigazione **implementata in `prosumer.c`**: **backoff esponenziale + jitter sul connect** (handshake de-correlati tra nodi, retry auto-spaziati) + **watchdog MQTT** (`mqtt_disconnect`→reconnect dopo N slot di `non pronto` per sbloccare il buffer). È un meccanismo adattivo concreto per questo scenario, da valutare **con/senza** (PDR dai `seq`, n. messaggi, tempo all'aggancio di tutti i nodi).
 
@@ -601,7 +599,7 @@ Coerente col recap, raffinata in proprietà di componente. *Coppia* = pair-progr
 | 2 scenari di stress                      | congestione (§7.2) **osservata al join + mitigazione in firmware**; guasto/intermittenza (§7.3) ❌; **valutazione formale con metriche (Fase 4) ❌** | 🟡     |
 | 2 meccanismi adattivi                    | meccanismo 1 (backoff+jitter+**watchdog MQTT**) **in firmware** per la congestione; meccanismo 2 (degradazione control logic) ❌; valutazione con/senza ❌ | 🟡     |
 | Bottone + LED                            | LED sorgente ✅ (rosso=rete/verde=comunità/**giallo=batteria** via `led_yellow`/`leds_single_on` sul dongle); **bottone = islanding ✅** (Lab 2 `button_hal`, toggle a scatto sulla pressione → isolamento su PV+batteria, LED giallo/spento; verifica offline) — runtime sui dongle da spuntare | 🟡     |
-| Encoding motivato                        | JSON↔CBOR legato alla congestione (§4.3)                              | ❌     |
+| Encoding motivato                        | JSON motivato; byte ridotti dal payload compatto del filtering (§4.3)                              | ❌     |
 | Web UI Grafana                           | pannello net-load base ✅ (1.7); dashboard con/senza adattamento (§8) ❌ | 🟡     |
 | Notebook Colab + dataset                 | `ml/train.ipynb` ✅ (licenza CC BY 3.0 AU + link Ausgrid, esegue end-to-end, esporta `model.h`) + `ml/export_model.py` | ✅     |
 | Documento ≤10 pagine                     | `docs/report.md` → PDF                                                | ❌     |

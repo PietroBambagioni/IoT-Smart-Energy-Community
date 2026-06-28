@@ -82,7 +82,7 @@ il quadro.
   │  - ML a bordo (surplus/def.) │                 │ RegistryResource     │      └──────┬───────┘
   │  - MQTT client               │  CoAP (negoz.)  │ CommandClient (CoAP) │             ▼
   │  - CoAP server + client      │ ◄──────────────►│ Cli (picocli)        │      ┌──────────────┐
-  │  - bottone + LED             │                 │ Codec JSON/CBOR      │      │   Grafana    │
+  │  - bottone + LED             │                 │ Encoding JSON        │      │   Grafana    │
   │        [Border Router] ──────┼── tunslip6 ─────┤ Mosquitto (broker)   │      └──────────────┘
   └─────────────────────────────┘  (fd00::/64)     └──────────────────────┘
 ```
@@ -131,7 +131,7 @@ Dal basso verso l'alto:
   i **NON** no. Noi usiamo **CON** per le operazioni critiche (`/allocate`, `/source`).
 - **Observe**: estensione "publish/subscribe" di CoAP — un client può "osservare" una risorsa e
   ricevere **notifiche push** quando cambia, invece di interrogarla in continuazione (polling).
-- **Content-Format**: indica l'encoding del payload (es. `50` = JSON, `60` = CBOR).
+- **Content-Format**: indica l'encoding del payload (es. `50` = JSON).
 - **Perché CoAP qui:** scambi **punto-punto** (un nodo chiede a un vicino) e **comandi** verso gli
   attuatori; request/response RESTful è il modello giusto. *(Lab: Vallati — LAB 03/04; Righetti — Lab 7
   "CoAP Server".)*
@@ -141,12 +141,9 @@ Il bando li **richiede entrambi**, con scelta motivata. Noi li usiamo per ciò i
 **MQTT** per il flusso telemetrico molti-a-uno; **CoAP** per la negoziazione fra pari e l'attuazione
 puntuale (CON + Observe). Inoltre CoAP deve essere **sia server sia client** sul nodo.
 
-### 3.6 Encoding: JSON vs CBOR
-- **JSON**: testo leggibile (`{"net":1.553,...}`) — comodo per debug. È il **default**.
-- **CBOR**: la versione **binaria** e compatta di JSON (~40–60% di byte in meno). Stesse chiavi.
-- **Scelta motivata (requisito del bando):** JSON di default, **CBOR come leva adattiva** sotto
-  congestione (meno byte = meno traffico). Teniamo chiavi corte/stabili (`net`,`gen`,...) così passare
-  a CBOR non richiede di riscrivere il parser.
+### 3.6 Encoding: JSON
+- **JSON**: testo leggibile (`{"net":1.553,...}`) — comodo per debug ed ispezione; è l'encoding usato.
+- **Scelta motivata (requisito del bando):** JSON, con chiavi corte e stabili (`net`,`gen`,...). La riduzione di byte sotto congestione si ottiene col **payload compatto del filtering** (meno campi), non cambiando encoding.
 
 ### 3.7 Machine Learning a bordo (edge ML)
 - Idea: la **decisione** (sarò in surplus/neutro/deficit nel prossimo intervallo?) è presa **sul
@@ -166,7 +163,7 @@ puntuale (CON + Observe). Inoltre CoAP deve essere **sia server sia client** sul
 
 ### 3.8 Cloud, MySQL, control loop, Grafana
 - **Cloud App in Java** (Maven, package `com.comunita`): stack **Eclipse Paho** (MQTT) + **Eclipse
-  Californium** (CoAP server+client) + **Jackson** (JSON/CBOR) + **MySQL Connector/J + HikariCP** (DB)
+  Californium** (CoAP server+client) + **Jackson** (JSON) + **MySQL Connector/J + HikariCP** (DB)
   + **picocli** (CLI).
 - **MySQL** (richiesto dal bando): 4 tabelle (`devices`, `measurements`, `actuators`, `metrics`).
 - **Control logic closed-loop**: la cloud legge i dati (sensori) → calcola il matching surplus↔deficit
@@ -472,7 +469,7 @@ Grafana, con i LED e il bottone).
 Due scenari **obbligatori**: **congestione** (alzare il rate/burst sincronizzato al `community/price`) e
 **guasto/intermittenza** (spegnere un nodo, perdita radio). Si misurano **latenza** (RTT del CoAP CON
 lato cloud, orologio unico), **PDR** (dai `seq`), **msg/s**, self-consumption, import. Due **meccanismi
-adattivi**: (1) rate dinamico / send-on-delta + **CBOR** sotto congestione; (2) degradazione della
+adattivi**: (1) rate dinamico / send-on-delta; (2) degradazione della
 control logic + CON sui critici sotto guasto. Ogni meccanismo si valuta **con vs senza** adattamento
 (due curve sovrapposte in Grafana).
 
@@ -845,7 +842,7 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 - **`control`** — `policy` (`FAIRNESS|SOC`, letta in `App` con `Policy.valueOf`),
   `loop_period_s` (cadenza del `ControlLoop`), `stale_timeout_s` (finestra oltre la quale un nodo è
   considerato spento → escluso dal matching, ~3× l'intervallo di telemetria atteso).
-- **`codec`** — `JSON|CBOR`, la leva di encoding (sarà usata come meccanismo adattivo in Fase 4).
+- **`codec`** — encoding della telemetria (`JSON`).
 
 ### 10.9 `schema.sql` — le 4 tabelle MySQL (tabella per tabella)
 `db/schema.sql` (MySQL 8, §4.4). Quattro tabelle, una per "tipo di dato":
@@ -947,7 +944,7 @@ conversione non introduce deriva. (Accuratezza test: **0.855**, baseline lag48 0
 - **Nodi con `printf` + `etimer`** (non le macro `LOG_*`): stile dei lab Righetti.
 - **Dati embeddati nel firmware** (array C per nodo): simulazione autocontenuta e riproducibile.
 - **ML → albero poco profondo, convertito con emlearn (LAB 02) → funzione C di soli confronti** (`model.h`): la decisione è a bordo, senza librerie ML pesanti a runtime.
-- **JSON di default, CBOR come leva adattiva** sotto congestione (encoding motivato dal caso d'uso).
+- **Encoding JSON**, motivato dal caso d'uso.
 - **Latenza = RTT del CoAP CON lato cloud** (`System.nanoTime()` attorno alla richiesta Californium):
   un solo orologio, niente confronto ambiguo tra clock del mote e dell'host.
 
@@ -962,9 +959,9 @@ conversione non introduce deriva. (Accuratezza test: **0.855**, baseline lag48 0
 | Registrazione dinamica (MQTT **+** CoAP) | `community/registry` ✅ (2.4) + `POST /registry` ✅ (2.5) → cloud `MqttIngest`+`RegistryResource` → `devices` ✅ (2.6) |
 | ML a bordo che decide | ✅ `model.h` sul nodo (albero), `cls` = output del modello in telemetria (3.6); parità Python↔C 0/262800 |
 | Closed-loop control + input utente (CLI) | closed-loop ✅ (`ControlLogic` greedy+policy 3.1/3.2, `Dispatcher`+`CommandClient` 3.3, `actuators` 3.4, `ControlLoop` in `App` 3.7) + CLI ✅ `Cli` (3.5: set-policy/set-price/status); build Java + runtime da spuntare |
-| 2 scenari di stress + 2 adattivi | ❌ congestione + guasto; rate/CBOR + degradazione (Fase 4) |
+| 2 scenari di stress + 2 adattivi | ❌ congestione + guasto; rate + filtering (Fase 4) |
 | Bottone **e** LED | LED ✅ (Fase 2.2, `/source`→`leds_set`); bottone/override ❌ (da fare) |
-| Encoding motivato | JSON↔CBOR legato alla congestione (§3.6) |
+| Encoding motivato | JSON (§3.6) |
 | Web UI Grafana | pannello net-load ✅ (1.7), pannelli con/senza adattamento (Fase 4) |
 | Notebook Colab + dataset | ✅ `ml/train.ipynb` (licenza CC BY 3.0 AU + link Ausgrid, esegue end-to-end, esporta `model.h`) + `ml/export_model.py` |
 | Documento ≤10 pagine + zip, ≥4 gg prima | Fase 5 |
@@ -982,7 +979,7 @@ conversione non introduce deriva. (Accuratezza test: **0.855**, baseline lag48 0
 - **Broker (Mosquitto):** smista i messaggi MQTT tra publisher e subscriber.
 - **Topic / QoS / retain:** canale, garanzia di consegna, ultimo messaggio conservato (MQTT).
 - **CoAP CON/NON:** messaggio con/senza conferma; **Observe:** notifiche push su una risorsa.
-- **JSON/CBOR:** encoding testuale / binario compatto.
+- **JSON:** encoding testuale del payload (chiavi corte e stabili).
 - **PDR:** Packet Delivery Ratio (pacchetti consegnati / attesi), dai `seq`.
 - **Self-consumption:** energia prodotta usata dentro la comunità.
 - **Edge ML:** modello che decide sul dispositivo, non in cloud.

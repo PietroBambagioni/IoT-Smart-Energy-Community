@@ -19,7 +19,7 @@
 \contentsline {subsection}{\numberline {2.8}Cloud Application: ingest, control logic, CLI}{6}{subsection.2.8}%
 \contentsline {paragraph}{Ingest e persistenza MySQL.}{6}{subsection.2.8}%
 \contentsline {paragraph}{Control logic closed-loop.}{6}{subsection.2.8}%
-\contentsline {paragraph}{Input utente (CLI).}{7}{Item.5}%
+\contentsline {paragraph}{Input utente (CLI).}{7}{Item.9}%
 \contentsline {section}{\numberline {3}Valutazione sperimentale e conclusioni}{8}{section.3}%
 \contentsline {subsection}{\numberline {3.1}Metriche e metodologia}{8}{subsection.3.1}%
 \contentsline {paragraph}{Rilevamento della saturazione.}{8}{subsection.3.1}%

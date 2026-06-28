@@ -86,7 +86,7 @@ La directory dei dispositivi (`devices`) si popola dinamicamente al boot su **en
 L'**id logico del nodo è assegnato dalla cloud**, non cablato nel firmware: al `POST /registry` la cloud lo deriva dall'IID/EUI-64 del *source address* (stabile per chip) tramite `IdAllocator` e lo restituisce nella risposta `2.01`. Questo consente di flashare un **firmware identico su tutti i dongle** evitando collisioni di id (e il conseguente *flapping* dei `client_id` MQTT) — proprietà verificata sul campo con 5 prosumer registrati con id distinti e stabili.
 
 ### 4.3 Encoding motivato
-L'encoding di default è **JSON**, con chiavi corte e stabili (`net`, `gen`, `cons`, `soc`, `seq`): leggibile in fase di sviluppo/debug e direttamente ispezionabile con `mosquitto_sub`. Per il caso d'uso — nodi vincolati e, sotto stress, canale radio congestionato — si prevede **CBOR** come **leva adattiva** (Content-Format CoAP `50` JSON / `60` CBOR): la rappresentazione binaria riduce i byte per messaggio mantenendo lo stesso schema di chiavi, così il parser non va riscritto passando da un encoding all'altro. La scelta è quindi *use-case driven*: JSON per la chiarezza in regime normale, CBOR per ridurre l'occupazione di banda durante la congestione (§6.2).
+L'encoding è **JSON**, con chiavi corte e stabili (`net`, `gen`, `cons`, `soc`, `seq`): leggibile in fase di sviluppo/debug e direttamente ispezionabile con `mosquitto_sub`. La riduzione dei byte sotto congestione è ottenuta col **payload compatto** del filtering (meno campi, §6.2), non cambiando encoding.
 
 ---
 
@@ -116,7 +116,7 @@ L'input utente richiesto dal bando è una **CLI** (`Cli`, picocli) eseguita su u
 ### 6.2 Scenario 1 — Congestione di rete
 <!-- Burst sincronizzato al cambio di community/price + rate alto.
      Meccanismo adattivo 1: rate dinamico / send-on-delta (+ backoff+jitter+watchdog MQTT
-     già in firmware) (+ CBOR opzionale). -->
+     già in firmware). -->
 <!-- RISULTATI: tabella + grafico Grafana con/senza (msg/s, PDR, latenza). DA INSERIRE. -->
 
 ### 6.3 Scenario 2 — Guasto / intermittenza
@@ -134,7 +134,7 @@ L'input utente richiesto dal bando è una **CLI** (`Cli`, picocli) eseguita su u
 ## 7 · Conclusioni
 
 <!-- 0,25 pag — rifinire alla fine, dopo i risultati §6. -->
-Il progetto realizza una comunità energetica P2P completa che soddisfa i requisiti del bando: doppio protocollo applicativo **MQTT + CoAP** con ruoli motivati e CoAP server *e* client sul nodo; **registrazione dinamica** su entrambi i canali con id assegnato dalla cloud; **ML a bordo** che prende una decisione autonoma (negoziazione anticipata); **Cloud App** Java con persistenza MySQL e control logic closed-loop; **input utente** via CLI; **bottone e LED**; encoding motivato JSON/CBOR; dashboard **Grafana**. Il sistema è stato validato sia in Cooja sia su **hardware nRF52840** reale (5 prosumer + 1 border router), con il closed-loop osservato end-to-end.
+Il progetto realizza una comunità energetica P2P completa che soddisfa i requisiti del bando: doppio protocollo applicativo **MQTT + CoAP** con ruoli motivati e CoAP server *e* client sul nodo; **registrazione dinamica** su entrambi i canali con id assegnato dalla cloud; **ML a bordo** che prende una decisione autonoma (negoziazione anticipata); **Cloud App** Java con persistenza MySQL e control logic closed-loop; **input utente** via CLI; **bottone e LED**; encoding motivato (JSON); dashboard **Grafana**. Il sistema è stato validato sia in Cooja sia su **hardware nRF52840** reale (5 prosumer + 1 border router), con il closed-loop osservato end-to-end.
 <!-- Completare con il risultato chiave quantitativo dei due meccanismi adattivi (da §6) e con limiti / sviluppi futuri. -->
 
 ---
