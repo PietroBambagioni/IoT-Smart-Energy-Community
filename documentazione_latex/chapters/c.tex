@@ -1,105 +1,105 @@
-\section{Valutazione sperimentale e conclusioni}
+\section{Experimental evaluation and conclusions}
 \label{sec:valutazione}
 
-Sono state realizzate alcune \emph{valutazioni sperimentali} che mostrano il comportamento del sistema in tre regimi diversi: la \emph{baseline} normale, la rete sotto stress con i relativi meccanismi di mitigazione (\emph{adaptive rate} e \emph{filtering}) e il caso in cui un nodo va offline.
+A number of \emph{experimental evaluations} were carried out that show the system's behaviour in three different regimes: the normal \emph{baseline}, the network under stress with the corresponding mitigation mechanisms (\emph{adaptive rate} and \emph{filtering}), and the case in which a node goes offline.
 
-\subsection{Metriche e metodologia}
+\subsection{Metrics and methodology}
 
 \begin{itemize}
-  \item \textbf{Packet Delivery Ratio (PDR)}: calcolato \emph{seq-based} come $\text{ricevuti}/(\text{ricevuti}+\text{persi})$. I pacchetti scartati durante il \emph{filtering} non vengono conteggiati come persi e quindi non incidono sul rapporto. I pacchetti persi sono ricavati dai \textbf{salti nei \texttt{seq}} monotoni per nodo.
-  \item \textbf{Latenza}: misurata come \emph{Round-Trip Time} (RTT) di una richiesta CoAP confermabile (CON), cronometrata interamente lato cloud. In \texttt{CommandClient} si legge \texttt{System.nanoTime()} appena prima di inviare il \texttt{PUT /source} bloccante e di nuovo quando arriva la risposta dal nodo: la differenza è la latenza del giro completo.
-  \item \textbf{Messaggi/secondo}: il numero di messaggi che l'applicazione cloud riceve in un secondo; serve a identificare il \emph{throttling} del rate prodotto dal primo meccanismo adattativo.
-  \item \textbf{Byte medi per telemetria} (\texttt{avg\_bytes}): indica la dimensione media del payload dei messaggi che raggiungono l'applicazione cloud; serve a valutare il processo di \emph{filtering} del secondo meccanismo adattativo.
-  \item \textbf{Metriche di dominio}: \textbf{self-consumption} della comunità e \textbf{import dalla rete}, ovvero rispettivamente la quota di energia consumata che è autogenerata e quella prelevata dalla rete; a queste si aggiungono i contatori di negoziazione (\texttt{neg\_tx}, \texttt{neg\_ok}), che indicano quante negoziazioni tra peer sono avvenute.
+  \item \textbf{Packet Delivery Ratio (PDR)}: computed \emph{seq-based} as $\text{received}/(\text{received}+\text{lost})$. Packets dropped during \emph{filtering} are not counted as lost and therefore do not affect the ratio. Lost packets are derived from the \textbf{gaps in the monotonic per-node \texttt{seq}}.
+  \item \textbf{Latency}: measured as the \emph{Round-Trip Time} (RTT) of a confirmable (CON) CoAP request, timed entirely on the cloud side. In \texttt{CommandClient}, \texttt{System.nanoTime()} is read just before sending the blocking \texttt{PUT /source} and again when the node's response arrives: the difference is the full round-trip latency.
+  \item \textbf{Messages/second}: the number of messages the cloud application receives in one second; it serves to identify the rate \emph{throttling} produced by the first adaptive mechanism.
+  \item \textbf{Average bytes per telemetry} (\texttt{avg\_bytes}): indicates the average payload size of the messages reaching the cloud application; it serves to assess the \emph{filtering} process of the second adaptive mechanism.
+  \item \textbf{Domain metrics}: the community's \textbf{self-consumption} and \textbf{grid import}, i.e. respectively the share of consumed energy that is self-generated and the one drawn from the grid; to these are added the negotiation counters (\texttt{neg\_tx}, \texttt{neg\_ok}), which indicate how many peer-to-peer negotiations occurred.
 \end{itemize}
 
-\paragraph{Rilevamento della saturazione.} Il collettore \texttt{MetricsCollector} campiona le metriche a intervalli regolari \texttt{metrics.period\_s} ($10$) e considera la rete \textbf{satura} quando il PDR scende sotto la soglia \texttt{metrics.sat\_pdr} ($0{.}85$) oppure quando almeno un nodo risulta guasto. Per evitare che un singolo picco transitorio inneschi l'adattamento, questo scatta solo se la saturazione \textbf{persiste} per \texttt{metrics.sat\_windows} ($3$) finestre consecutive.
+\paragraph{Saturation detection.} The \texttt{MetricsCollector} samples the metrics at regular intervals \texttt{metrics.period\_s} ($10$) and considers the network \textbf{saturated} when the PDR drops below the threshold \texttt{metrics.sat\_pdr} ($0{.}85$) or when at least one node is failed. To prevent a single transient spike from triggering the adaptation, this kicks in only if the saturation \textbf{persists} for \texttt{metrics.sat\_windows} ($3$) consecutive windows.
 
-\paragraph{Protocollo sperimentale.} I due meccanismi adattativi sono \textbf{indipendenti} fra loro e disattivati per impostazione predefinita, così da poter misurare prima il comportamento standard. Si abilitano a runtime dalla CLI con il comando \texttt{set-adaptive <rate|filter|all> <on|off>}. Ogni riga scritta in \texttt{metrics} riporta i flag \texttt{adaptive\_rate} e \texttt{adaptive\_filter}: questo permette a Grafana di sovrapporre, per ciascun meccanismo, la serie \emph{con} e \emph{senza} adattamento, a parità di durata dell'esperimento.
+\paragraph{Experimental protocol.} The two adaptive mechanisms are \textbf{independent} of each other and disabled by default, so that the standard behaviour can be measured first. They are enabled at runtime from the CLI with the command \texttt{set-adaptive <rate|filter|all> <on|off>}. Each row written in \texttt{metrics} reports the \texttt{adaptive\_rate} and \texttt{adaptive\_filter} flags: this allows Grafana to overlay, for each mechanism, the series \emph{with} and \emph{without} adaptation, for the same experiment duration.
 
-\subsection{Scenario 1: Congestione di rete}
+\subsection{Scenario 1: Network congestion}
 \label{sec:scenario1}
 
-Attivata dalla CLI con \texttt{set-slot <ms>}, l'applicazione cloud emette un \emph{broadcast} su \texttt{community/slot} con payload \texttt{\{"slot\_ms":N\}}: tutti i nodi che ricevono il messaggio iniziano a pubblicare la propria telemetria più frequentemente (di default $2$~s, testata con un \emph{minimo} di $100$~ms). Senza adattamento ci si attende che i messaggi/secondo crescano fortemente, che il PDR cali e che la latenza dell'handshake CoAP aumenti. In pratica, la crescita dei messaggi è frenata dalle collisioni, che impediscono ad alcuni pacchetti di raggiungere il cloud.
+Triggered from the CLI with \texttt{set-slot <ms>}, the cloud application emits a \emph{broadcast} on \texttt{community/slot} with payload \texttt{\{"slot\_ms":N\}}: all nodes that receive the message start publishing their telemetry more frequently (by default $2$~s, tested with a \emph{minimum} of $100$~ms). Without adaptation, the messages/second are expected to grow strongly, the PDR to drop and the latency of the CoAP handshake to increase. In practice, the message growth is curbed by collisions, which prevent some packets from reaching the cloud.
 
-\paragraph{Meccanismo adattivo 1: regolazione del data rate.} Quando la saturazione è persistente, il cloud \textbf{imposta automaticamente lo slot al valore di default} (broadcast su \texttt{community/slot}): i nodi così rallentano le loro pubblicazioni, il numero di messaggi sul canale scende e il PDR recupera.
+\paragraph{Adaptive mechanism 1: data rate regulation.} When the saturation is persistent, the cloud \textbf{automatically sets the slot to the default value} (broadcast on \texttt{community/slot}): the nodes thus slow down their publications, the number of messages on the channel drops and the PDR recovers.
 
 \begin{figure}[H]
   \centering
   \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{images/grafana/congestione_rate/Rate_PDR.png}
-  \caption{PDR sotto congestione: il crollo \emph{senza} adattamento e il recupero con la regolazione del data rate (meccanismo adattivo 1).}
+  \caption{PDR under congestion: the collapse \emph{without} adaptation and the recovery with data rate regulation (adaptive mechanism 1).}
 \end{figure}
 
-\paragraph{Meccanismo adattivo 2: filtering/aggregazione.} L'applicazione cloud invia un messaggio su \texttt{community/filter} con payload \texttt{\{"on":1\}}, e ogni nodo applica il filtraggio a bordo con tre azioni principali:
+\paragraph{Adaptive mechanism 2: filtering/aggregation.} The cloud application sends a message on \texttt{community/filter} with payload \texttt{\{"on":1\}}, and each node applies the filtering on-board with three main actions:
 \begin{itemize}
-  \item \textbf{Send-on-delta}: salta lo slot di pubblicazione se la potenza netta (\texttt{net}) è variata meno di $50$~Wh rispetto all'ultimo inviato, con un limite massimo di $4$ slot (tetto di liveness) oltre il quale la telemetria viene trasmessa comunque;
-  \item \textbf{Payload compatto}: omette dal messaggio tutti i campi non essenziali (\texttt{ts}, \texttt{soc}, \texttt{cls}, \texttt{day}, \texttt{ovr});
-  \item \textbf{Aggregazione}: le quantità prodotte (\texttt{gen}) e consumate (\texttt{cons}) vengono accumulate ad ogni slot (compresi quelli soppressi) e inviate come somma alla successiva pubblicazione, consentendo al cloud di ricostruire self-consumption e import senza perdere dati storici.
+  \item \textbf{Send-on-delta}: it skips the publication slot if the net power (\texttt{net}) varied by less than $50$~Wh from the last one sent, with a maximum limit of $4$ slots (liveness ceiling) beyond which the telemetry is transmitted anyway;
+  \item \textbf{Compact payload}: it omits from the message all the non-essential fields (\texttt{ts}, \texttt{soc}, \texttt{cls}, \texttt{day}, \texttt{ovr});
+  \item \textbf{Aggregation}: the produced (\texttt{gen}) and consumed (\texttt{cons}) quantities are accumulated at every slot (including the suppressed ones) and sent as a sum at the next publication, allowing the cloud to reconstruct self-consumption and import without losing historical data.
 \end{itemize}
 
 \begin{figure}[H]
   \centering
   \includegraphics[width=\linewidth,height=0.22\textheight]{images/grafana/congestione_filtering/Filtering_byte_payload.png}
-  \caption{Byte medi per telemetria sotto congestione: la riduzione del payload con il filtering a bordo (meccanismo adattivo 2).}
+  \caption{Average bytes per telemetry under congestion: the payload reduction with on-board filtering (adaptive mechanism 2).}
 \end{figure}
 
 \begin{table}[H]
   \centering\small
   \begin{tabularx}{\linewidth}{@{}l Y Y Y@{}}
     \toprule
-    \textbf{Metrica}      & \textbf{Senza adatt.} & \textbf{+ rate (1)} & \textbf{+ filtering (2)} \\
+    \textbf{Metric}       & \textbf{Without adapt.} & \textbf{+ rate (1)} & \textbf{+ filtering (2)} \\
     \midrule
     PDR                   & 0.256                 & 0.890               & 0.637                    \\
-    Byte medi/telemetria  & 122                   & 120                 & 82                       \\
-    Latenza CoAP CON (ms) & 214                   & 230                 & 300                      \\
-    Messaggi/s al cloud   & 1.59                  & 1.84                & 1.91                     \\
+    Avg bytes/telemetry   & 122                   & 120                 & 82                       \\
+    CoAP CON latency (ms) & 214                   & 230                 & 300                      \\
+    Messages/s to cloud   & 1.59                  & 1.84                & 1.91                     \\
     \bottomrule
   \end{tabularx}
-  \caption{Scenario congestione: baseline sotto stress e con ciascun meccanismo adattivo.}
+  \caption{Congestion scenario: baseline under stress and with each adaptive mechanism.}
   \label{tab:res1}
 \end{table}
 
-\subsection{Scenario 2: isolamento di un nodo}
+\subsection{Scenario 2: node isolation}
 \label{sec:scenario2}
 
-Per la natura stessa della rete, un nodo può rendersi indisponibile: può andare offline oppure può essere isolato deliberatamente premendo il bottone sul dongle, che lo manda in \emph{islanding}: il nodo si stacca da cloud e griglia e prosegue solamente con batteria e produzione.
+By the very nature of the network, a node can become unavailable: it can go offline, or it can be deliberately isolated by pressing the button on the dongle, which sends it into \emph{islanding}: the node detaches from cloud and grid and continues only on battery and production.
 
-\textbf{Rilevamento.} Il cloud marca un nodo come \textbf{FAILED} quando resta in silenzio per più di \texttt{metrics.fail\_timeout\_s} ($15$~s). Il matching legge \texttt{Db.latestStates()} entro una finestra di \emph{staleness} (\texttt{control.stale\_timeout\_s}, $25$~s), così i nodi offline non vengono più usati per il matching. Inoltre, la presenza di nodi falliti rientra nella condizione di saturazione.
+\textbf{Detection.} The cloud marks a node as \textbf{FAILED} when it stays silent for more than \texttt{metrics.fail\_timeout\_s} ($15$~s). The matching reads \texttt{Db.latestStates()} within a \emph{staleness} window (\texttt{control.stale\_timeout\_s}, $25$~s), so offline nodes are no longer used for the matching. Moreover, the presence of failed nodes falls within the saturation condition.
 
-\textbf{Recovery.} Quando un nodo torna online ripete la registrazione verso il cloud (\texttt{POST /registry}). Il cloud gli riassegna lo \textbf{stesso id} di prima e il nodo rientra immediatamente nel matching.
+\textbf{Recovery.} When a node comes back online it repeats the registration towards the cloud (\texttt{POST /registry}). The cloud reassigns it the \textbf{same id} as before and the node immediately re-enters the matching.
 
-\subsection{Dashboard Grafana}
+\subsection{Grafana dashboard}
 
-\textbf{L'interfaccia web} per il monitoraggio delle metriche e delle valutazioni sperimentali è realizzata attraverso una \textbf{dashboard di Grafana}. I pannelli mostrano, nell'ordine, il net-load per nodo, il SoC, il PDR, la latenza, i messaggi ricevuti al secondo, i byte medi, i nodi attivi, la self-consumption e l'import dalla rete e, infine, l'islanding per nodo (con la barra verde si indica il corretto funzionamento dei nodi, la barra rossa indica l'isolamento di un nodo, i gap sulla barra indicano la perdita di connessione di un nodo, quindi stato offline). 
+\textbf{The web interface} for monitoring the metrics and the experimental evaluations is built through a \textbf{Grafana dashboard}. The panels show, in order, the net load per node, the SoC, the PDR, the latency, the messages received per second, the average bytes, the active nodes, the self-consumption and grid import and, finally, the islanding per node (the green bar indicates correct node operation, the red bar indicates a node's isolation, the gaps on the bar indicate a node's loss of connection, i.e. offline state).
 
-Il confronto \textbf{con/senza adattamento} è ottenuto sovrapponendo le serie in base ai flag \texttt{adaptive\_rate}/\texttt{adaptive\_filter} della tabella \texttt{metrics}.
+The \textbf{with/without adaptation} comparison is obtained by overlaying the series based on the \texttt{adaptive\_rate}/\texttt{adaptive\_filter} flags of the \texttt{metrics} table.
 
 \begin{figure}[H]
   \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard1.png}
-  \caption{Net-load e SoC per nodo, PDR e latenza CoAP.}
+  \caption{Net load and SoC per node, PDR and CoAP latency.}
 \end{figure}
 
 \begin{figure}[H]
   \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard2.png}
-  \caption{Messaggi/secondo, byte medi per telemetria, nodi attivi e self-consumption \emph{vs} import dalla rete.}\end{figure}
+  \caption{Messages/second, average bytes per telemetry, active nodes and self-consumption \emph{vs} grid import.}\end{figure}
 
 \begin{figure}[H]
   \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard3.png}
-  \caption{Dashboard Grafana in regime normale (baseline): islanding per nodo.}\end{figure}
+  \caption{Grafana dashboard in normal regime (baseline): islanding per node.}\end{figure}
 
-\subsection{Conclusioni}
+\subsection{Conclusions}
 \label{sec:conclusioni}
 
-Le valutazioni mostrano che i due meccanismi adattativi portano a un netto miglioramento delle prestazioni, seppure con compromessi diversi.
+The evaluations show that the two adaptive mechanisms lead to a clear performance improvement, albeit with different trade-offs.
 
-La \textbf{regolazione del data rate} è il meccanismo più efficace sul PDR: sotto stress questo crolla a $0{.}256$, ma con l'adattamento risale a $0{.}890$, prossimo al regime nominale. Il guadagno deriva direttamente dalla riduzione della frequenza di pubblicazione, che diminuisce la contesa sul canale e quindi le collisioni. Pur essendo molto efficace, questo meccanismo potrebbe non essere sempre applicabile in uno scenario reale, in quanto forzare la frequenza di tutti i nodi sacrificherebbe la frequenza di telemetria richiesta da alcune utenze.
+The \textbf{data rate regulation} is the most effective mechanism on the PDR: under stress it collapses to $0{.}256$, but with the adaptation it rises back to $0{.}890$, close to the nominal regime. The gain derives directly from the reduced publication frequency, which decreases channel contention and therefore collisions. Although very effective, this mechanism might not always be applicable in a real scenario, since forcing the frequency of all nodes would sacrifice the telemetry frequency required by some users.
 
-Il \textbf{filtering/aggregazione} agisce invece sul payload: i byte medi per telemetria scendono da $122$ a $82$ ($\approx -33\%$), con un recupero solo parziale del PDR ($0{.}637$). Il suo valore principale è che i nodi possono continuare a trasmettere a frequenza aumentata, pur con un \emph{delivery ratio} non perfetto.
+The \textbf{filtering/aggregation}, instead, acts on the payload: the average bytes per telemetry drop from $122$ to $82$ ($\approx -33\%$), with only a partial recovery of the PDR ($0{.}637$). Its main value is that the nodes can keep transmitting at increased frequency, albeit with a non-perfect \emph{delivery ratio}.
 
-Entrambi i meccanismi comportano un \textbf{aumento della latenza} CoAP CON ($214 \to 230 \to 300$~ms): momentaneo nel caso dell'\emph{adaptive rate}, più marcato e continuativo con il filtering.
+Both mechanisms entail an \textbf{increase in} CoAP CON \textbf{latency} ($214 \to 230 \to 300$~ms): momentary in the case of the \emph{adaptive rate}, more marked and continuous with the filtering.
 
-È inoltre interessante notare che i \textbf{messaggi/secondo} ricevuti dal cloud \emph{crescono} con l'adattamento ($1{.}59 \to 1{.}84 \to 1{.}91$): non perché i nodi pubblichino di più, ma perché, ridotta la congestione, una quota maggiore di pacchetti raggiunge effettivamente l'applicazione cloud.
+It is also interesting to note that the \textbf{messages/second} received by the cloud \emph{increase} with the adaptation ($1{.}59 \to 1{.}84 \to 1{.}91$): not because the nodes publish more, but because, once the congestion is reduced, a larger share of packets actually reaches the cloud application.
 
-Per lo \textbf{Scenario 2} (\textit{isolamento di un nodo}), i meccanismi di rilevamento e recovery si comportano come atteso: il nodo silente viene marcato \texttt{FAILED} dopo $15$~s, escluso dal matching tramite la finestra di \emph{staleness}, e al rientro riottiene lo \textbf{stesso id} rientrando immediatamente nel matching.
+For \textbf{Scenario 2} (\textit{node isolation}), the detection and recovery mechanisms behave as expected: the silent node is marked \texttt{FAILED} after $15$~s, excluded from the matching through the \emph{staleness} window, and on return it regains the \textbf{same id}, immediately re-entering the matching.
 
-Nel complesso, l'architettura a due meccanismi \textbf{indipendenti e attivabili a runtime} si è rivelata efficace: il rate ripristina l'affidabilità, il filtering riduce il carico preservando la correttezza del bilancio energetico, e la possibilità di abilitarli separatamente (con flag tracciati in \texttt{metrics}) ha permesso di misurarne i contributi in isolamento e di confrontarli in Grafana.
+Overall, the architecture with two \textbf{independent and runtime-activatable} mechanisms proved effective: the rate restores reliability, the filtering reduces the load while preserving the correctness of the energy balance, and the possibility of enabling them separately (with flags tracked in \texttt{metrics}) made it possible to measure their contributions in isolation and to compare them in Grafana.

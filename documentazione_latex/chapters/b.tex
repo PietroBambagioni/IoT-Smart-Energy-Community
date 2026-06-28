@@ -1,134 +1,134 @@
-\section{Implementazione}
+\section{Implementation}
 
-\subsection{Nodi prosumer: dati embeddati e batteria}
+\subsection{Prosumer nodes: embedded data and battery}
 
-I dati di generazione e consumo provengono dal dataset Ausgrid (Sezione~\ref{sec:casoduso}) e sono pre-elaborati offline dalla pipeline \texttt{data/prepare.py}, che produce sia il \emph{parquet} per il training sia l'header C \texttt{node\_data.h}. Per avere energia fotovoltaica realmente eccedentaria (condizione necessaria perché la negoziazione P2P si attivi), i cinque \emph{Customer} sono fissati su un mix ricco di PV in una finestra estiva. I dati sono embeddati come array C per nodo, così la simulazione è \textbf{autocontenuta} e riproducibile.
+The generation and consumption data come from the Ausgrid dataset (Section~\ref{sec:casoduso}) and are pre-processed offline by the \texttt{data/prepare.py} pipeline, which produces both the \emph{parquet} file for training and the C header \texttt{node\_data.h}. To obtain genuinely surplus photovoltaic energy (a necessary condition for P2P negotiation to activate), the five \emph{Customers} are fixed on a PV-rich mix within a summer window. The data are embedded as per-node C arrays, so the simulation is \textbf{self-contained} and reproducible.
 
-Ogni nodo dispone di una \textbf{batteria locale} (\texttt{battery\_dispatch()}, eseguita una volta per slot prima della telemetria). La gerarchia di dispatch è \textbf{PV~$\rightarrow$~batteria~$\rightarrow$~comunità~$\rightarrow$~rete}: in surplus il nodo carica la batteria fino a una \textbf{riserva del 50\%} del SoC e offre alla comunità solo l'eccesso; in deficit scarica la batteria e chiede ai vicini solo il \textbf{residuo} non coperto. Il SoC (\texttt{/soc}) è quindi uno stato reale in $[0,1]$ e il \texttt{net} riportato in telemetria è il \textbf{residuo dopo la batteria}, cioè il carico netto effettivamente presentato a comunità e rete.
+Each node has a \textbf{local battery} (\texttt{battery\_dispatch()}, executed once per slot before telemetry). The dispatch hierarchy is \textbf{PV~$\rightarrow$~battery~$\rightarrow$~community~$\rightarrow$~grid}: in surplus the node charges the battery up to a \textbf{50\% reserve} of SoC and offers the community only the excess; in deficit it discharges the battery and asks neighbours only for the uncovered \textbf{remainder}. The SoC (\texttt{/soc}) is therefore a real state in $[0,1]$ and the \texttt{net} reported in telemetry is the \textbf{remainder after the battery}, i.e. the net load actually presented to community and grid.
 
-\subsection{Machine Learning a bordo e decisione autonoma}
+\subsection{On-board Machine Learning and autonomous decision}
 
-Il modello è un \textbf{albero di decisione} (\texttt{max\_depth~=~4}) addestrato nel notebook Colab \texttt{ml/train.ipynb} con uno \textbf{split temporale} (train ${<}$~\texttt{2012-07-01}, test~$\geq$). Le feature sono il net-load a \emph{lag} 1 e 48 slot (slot precedente e stesso slot del giorno prima), una media mobile a 6 slot e l'ora del giorno; il target è la classe a tre valori \textbf{surplus/neutro/deficit} del prossimo slot. Il modello è portato a bordo con \textbf{emlearn}, che genera \texttt{model.h} come funzione C di soli confronti \texttt{if/else}.
+The model is a \textbf{decision tree} (\texttt{max\_depth~=~4}) trained in the Colab notebook \texttt{ml/train.ipynb} with a \textbf{temporal split} (train ${<}$~\texttt{2012-07-01}, test~$\geq$). The features are the net load at \emph{lag} 1 and 48 slots (previous slot and same slot of the previous day), a 6-slot moving average and the hour of the day; the target is the three-valued class \textbf{surplus/neutral/deficit} of the next slot. The model is ported on-board with \textbf{emlearn}, which generates \texttt{model.h} as a C function of pure \texttt{if/else} comparisons.
 
-Il punto qualificante è che la previsione \textbf{muove un comportamento}, non è solo un campo di telemetria: quando il modello prevede deficit per il prossimo slot e la batteria non è in grado di coprirlo, il nodo avvia \emph{in anticipo} la ricerca di un donatore, invece di reagire al deficit già manifestato. La decisione è presa \textbf{sul nodo}, in autonomia dal cloud.
+The key point is that the prediction \textbf{drives a behaviour}, it is not merely a telemetry field: when the model predicts a deficit for the next slot and the battery is unable to cover it, the node starts looking for a donor \emph{ahead of time}, instead of reacting to a deficit that has already occurred. The decision is made \textbf{on the node}, autonomously from the cloud.
 
-\subsection{Bottone e LED}
+\subsection{Button and LED}
 
-Il \textbf{bottone} implementa l'\textbf{islanding manuale}: a ogni pressione commuta (\emph{toggle}) lo stato di \emph{override}. In islanding il nodo si scollega da rete e comunità e gira su \textbf{PV + batteria}: la negoziazione P2P è sospesa e il server CoAP rifiuta i comandi dal cloud. 
+The \textbf{button} implements \textbf{manual islanding}: at each press it toggles the \emph{override} state. While islanded, the node disconnects from grid and community and runs on \textbf{PV + battery}: P2P negotiation is suspended and the CoAP server rejects commands from the cloud.
 
-Il \textbf{LED} segnala la \textbf{sorgente attiva}: rosso~=~rete, verde~=~comunità, giallo~=~batteria. In islanding il LED è giallo finché la batteria regge e si spegne in caso di batteria scarica.
+The \textbf{LED} signals the \textbf{active source}: red~=~grid, green~=~community, yellow~=~battery. While islanded the LED is yellow as long as the battery holds and turns off when the battery is depleted.
 
-\subsection{Protocolli applicativi: MQTT + CoAP}
+\subsection{Application protocols: MQTT + CoAP}
 \label{sec:protocolli}
 
-I protocolli applicativi sono stati utilizzati nei seguenti modi:
+The application protocols were used in the following ways:
 
 \begin{itemize}
-  \item \textbf{MQTT per la telemetria \emph{many-to-one}.} Tutti i nodi pubblicano periodicamente il proprio stato verso un unico collettore (cloud); il modello \emph{publish/subscribe} con broker disaccoppia i produttori dal consumatore e scala con il numero di nodi.
-  \item \textbf{CoAP per la negoziazione \emph{punto-punto} a domanda.} Lo scambio di energia è un'interazione \emph{request/response} fra due nodi specifici, attivata solo quando serve. CoAP è adatto a risorse vincolate e fornisce i messaggi \textbf{confirmable} (CON) per le operazioni critiche (\texttt{/allocate}, \texttt{/source}) e l'\textbf{Observe} per il monitoraggio push di \texttt{/surplus}. Ogni nodo funge \textbf{sia da server CoAP} (espone sensori/attuatori come risorse) \textbf{sia da client CoAP} (interroga e alloca verso i vicini).
+  \item \textbf{MQTT for \emph{many-to-one} telemetry.} All nodes periodically publish their state to a single collector (cloud); the \emph{publish/subscribe} model with a broker decouples producers from the consumer and scales with the number of nodes.
+  \item \textbf{CoAP for on-demand \emph{point-to-point} negotiation.} The energy exchange is a \emph{request/response} interaction between two specific nodes, triggered only when needed. CoAP suits constrained resources and provides \textbf{confirmable} (CON) messages for critical operations (\texttt{/allocate}, \texttt{/source}) and \textbf{Observe} for push monitoring of \texttt{/surplus}. Each node acts \textbf{both as a CoAP server} (exposing sensors/actuators as resources) \textbf{and as a CoAP client} (querying and allocating towards neighbours).
 \end{itemize}
 
-\paragraph{Topic e payload MQTT.} I campi della \textbf{telemetria} sono in Tabella~\ref{tab:campi}; gli altri payload sono compatti:
+\paragraph{MQTT topics and payloads.} The fields of the \textbf{telemetry} message are in Table~\ref{tab:campi}; the other payloads are compact:
 \begin{itemize}
-  \item \texttt{community/registry} (nodo$\rightarrow$cloud, al boot): \texttt{node}, \texttt{type} (\texttt{"prosumer"}), \texttt{cap\_kwp} (potenza di picco in kWp), \texttt{res} (array delle risorse CoAP esposte), \texttt{proto} (\texttt{["mqtt","coap"]}).
-  \item \texttt{community/<id>/status} (cloud$\rightarrow$nodo, comando di scambio): \texttt{get\_from} (id del donatore), \texttt{get\_from\_addr} (suo indirizzo IPv6 reale), \texttt{amount} (kWh da chiedere), \texttt{source} (\texttt{"community"}).
-  \item \texttt{community/slot}: \texttt{slot\_ms} (nuovo intervallo di telemetria); \texttt{community/filter}: \texttt{on} (\texttt{0/1}). Sono le due leve adattive cloud$\rightarrow$nodi (Sezione~\ref{sec:scenario1}).
+  \item \texttt{community/registry} (node$\rightarrow$cloud, at boot): \texttt{node}, \texttt{type} (\texttt{"prosumer"}), \texttt{cap\_kwp} (peak power in kWp), \texttt{res} (array of exposed CoAP resources), \texttt{proto} (\texttt{["mqtt","coap"]}).
+  \item \texttt{community/<id>/status} (cloud$\rightarrow$node, exchange command): \texttt{get\_from} (donor id), \texttt{get\_from\_addr} (its real IPv6 address), \texttt{amount} (kWh to request), \texttt{source} (\texttt{"community"}).
+  \item \texttt{community/slot}: \texttt{slot\_ms} (new telemetry interval); \texttt{community/filter}: \texttt{on} (\texttt{0/1}). These are the two adaptive levers cloud$\rightarrow$nodes (Section~\ref{sec:scenario1}).
 \end{itemize}
 
 \begin{table}[H]
 \centering\footnotesize
 \begin{tabularx}{\linewidth}{@{}l l X@{}}
 \toprule
-\textbf{Campo} & \textbf{Tipo} & \textbf{Significato} \\
+\textbf{Field} & \textbf{Type} & \textbf{Meaning} \\
 \midrule
-\texttt{node} & int     & id logico del nodo (assegnato dal cloud) \\
-\texttt{ts}   & int     & timestamp del nodo (secondi di clock) \\
-\texttt{gen}  & kWh     & generazione PV dello slot (somma aggregata sotto filtering) \\
-\texttt{cons} & kWh     & consumo dello slot (somma aggregata sotto filtering) \\
-\texttt{net}  & kWh     & net-load residuo dopo batteria: ${>}0$ deficit, ${<}0$ surplus \\
-\texttt{soc}  & $[0,1]$ & stato di carica della batteria \\
-\texttt{cls}  & enum    & classe ML prevista per il prossimo slot (surplus/neutro/deficit) \\
-\texttt{seq}  & int     & contatore per nodo $\rightarrow$ base del PDR \\
-\texttt{day}  & 0/1     & 1 se ora diurna (dalle 6 alle 20), 0 di notte \\
-\texttt{ovr}  & 0/1     & flag di \emph{islanding}/override (1 = nodo isolato) \\
-\texttt{ntx}  & int     & messaggi CoAP di negoziazione inviati (cumulativo) \\
-\texttt{nok}  & int     & allocazioni andate a buon fine (cumulativo) \\
+\texttt{node} & int     & logical node id (assigned by the cloud) \\
+\texttt{ts}   & int     & node timestamp (clock seconds) \\
+\texttt{gen}  & kWh     & slot PV generation (aggregated sum under filtering) \\
+\texttt{cons} & kWh     & slot consumption (aggregated sum under filtering) \\
+\texttt{net}  & kWh     & net load remaining after battery: ${>}0$ deficit, ${<}0$ surplus \\
+\texttt{soc}  & $[0,1]$ & battery state of charge \\
+\texttt{cls}  & enum    & ML class predicted for the next slot (surplus/neutral/deficit) \\
+\texttt{seq}  & int     & per-node counter $\rightarrow$ basis of the PDR \\
+\texttt{day}  & 0/1     & 1 if daytime (from 6 to 20), 0 at night \\
+\texttt{ovr}  & 0/1     & \emph{islanding}/override flag (1 = node isolated) \\
+\texttt{ntx}  & int     & CoAP negotiation messages sent (cumulative) \\
+\texttt{nok}  & int     & successful allocations (cumulative) \\
 \bottomrule
 \end{tabularx}
-\caption{Campi del messaggio di telemetria (\texttt{community/<id>/telemetry}). Sotto filtering (secondo meccanismo adattivo, descritto nella Sezione~\ref{sec:scenario1}) il payload compatto omette \texttt{ts}, \texttt{soc}, \texttt{cls}, \texttt{day}, \texttt{ovr}.}
+\caption{Fields of the telemetry message (\texttt{community/<id>/telemetry}). Under filtering (second adaptive mechanism, described in Section~\ref{sec:scenario1}) the compact payload omits \texttt{ts}, \texttt{soc}, \texttt{cls}, \texttt{day}, \texttt{ovr}.}
 \label{tab:campi}
 \end{table}
 
-\subsection{Le risorse CoAP: server e client}
+\subsection{The CoAP resources: server and client}
 \label{sec:coap}
 
-Ogni nodo è \textbf{insieme server e client} CoAP: espone le proprie risorse e, in deficit, interroga quelle dei vicini. La Tabella~\ref{tab:coap} riassume le cinque risorse del nodo (più \texttt{/registry} lato cloud) nei due ruoli.
+Each node is \textbf{both server and client} in CoAP: it exposes its own resources and, in deficit, queries those of its neighbours. Table~\ref{tab:coap} summarises the node's five resources (plus \texttt{/registry} on the cloud side) in the two roles.
 
 \begin{table}[H]
 \centering\footnotesize
 \begin{tabularx}{\linewidth}{@{}l l X X@{}}
 \toprule
-\textbf{Risorsa} & \textbf{Metodo} & \textbf{Lato server (espone)} & \textbf{Lato client (usa)} \\
+\textbf{Resource} & \textbf{Method} & \textbf{Server side (exposes)} & \textbf{Client side (uses)} \\
 \midrule
-\texttt{/surplus} & GET, Obs. & surplus residuo dopo batteria (kWh; ${>}0$ offre, ${<}0$ chiede); con \emph{Observe} notifica i sottoscrittori quando varia oltre 50~Wh & un nodo in deficit lo interroga sul vicino per sapere quanto può cedere \\
-\texttt{/soc} & GET & stato di carica $[0,1]$ della batteria & letta in diagnostica e dalla policy SOC \\
-\texttt{/allocate} & POST, CON & legge \texttt{from}/\texttt{to}/\texttt{amount}, registra lo scambio $\rightarrow$ \texttt{2.04} OK (\texttt{4.00} se mancano parametri, \texttt{5.03} in islanding) & il richiedente vi conferma lo scambio al donatore \\
-\texttt{/source} & PUT, CON & imposta la sorgente attiva $\rightarrow$ \textbf{LED} $\rightarrow$ \texttt{2.04} OK (\texttt{5.03} in islanding) & comandata dal cloud (\texttt{CommandClient}) \\
-\texttt{/neighbors} & GET & serializza la neighbor table IPv6/RPL (indirizzo + stato NDP) & interrogata dalla CLI \texttt{neighbors <id>} \\
+\texttt{/surplus} & GET, Obs. & surplus remaining after battery (kWh; ${>}0$ offers, ${<}0$ asks); with \emph{Observe} it notifies subscribers when it varies by more than 50~Wh & a node in deficit queries it on the neighbour to learn how much it can give \\
+\texttt{/soc} & GET & battery state of charge $[0,1]$ & read for diagnostics and by the SOC policy \\
+\texttt{/allocate} & POST, CON & reads \texttt{from}/\texttt{to}/\texttt{amount}, records the exchange $\rightarrow$ \texttt{2.04} OK (\texttt{4.00} if parameters are missing, \texttt{5.03} while islanded) & the requester confirms the exchange to the donor through it \\
+\texttt{/source} & PUT, CON & sets the active source $\rightarrow$ \textbf{LED} $\rightarrow$ \texttt{2.04} OK (\texttt{5.03} while islanded) & commanded by the cloud (\texttt{CommandClient}) \\
+\texttt{/neighbors} & GET & serialises the IPv6/RPL neighbor table (address + NDP state) & queried by the CLI \texttt{neighbors <id>} \\
 \midrule
-\texttt{/registry} & POST, CON & \emph{(cloud)} assegna l'id dal source-IID e lo ritorna con \texttt{2.01} (Created/OK) & il nodo vi si registra al boot \\
+\texttt{/registry} & POST, CON & \emph{(cloud)} assigns the id from the source-IID and returns it with \texttt{2.01} (Created/OK) & the node registers through it at boot \\
 \bottomrule
 \end{tabularx}
-\caption{Risorse CoAP del nodo (e \texttt{/registry} del cloud) nei ruoli server e client.}
+\caption{The node's CoAP resources (and the cloud's \texttt{/registry}) in the server and client roles.}
 \label{tab:coap}
 \end{table}
 
 \newpage
-\textbf{Flusso di negoziazione (il nodo come client).} Quando un nodo prevede un deficit che la batteria non copre (autonomo) oppure riceve un comando \texttt{status} (\emph{cloud-directed}), il \texttt{negotiate\_process}: 
+\textbf{Negotiation flow (the node as client).} When a node predicts a deficit that the battery does not cover (autonomous) or receives a \texttt{status} command (\emph{cloud-directed}), the \texttt{negotiate\_process}:
 
 \begin{enumerate}
-    \item individuare il donatore, ovvero l'indirizzo \texttt{get\_from\_addr} ricevuto nello status, oppure un vicino dalla neighbor table RPL; 
-    \item fa \texttt{GET /surplus} (CON) verso il donatore; 
-    \item se il surplus è positivo, invia \texttt{POST /allocate} (CON) con il comando\\ \texttt{from=<donatore>\&to=<me>\&amount=min(deficit, surplus)}; 
-    \item il donatore registra lo scambio e risponde \texttt{2.04} OK. 
+    \item identifies the donor, i.e. the \texttt{get\_from\_addr} address received in the status, or a neighbour from the RPL neighbor table;
+    \item performs \texttt{GET /surplus} (CON) towards the donor;
+    \item if the surplus is positive, sends \texttt{POST /allocate} (CON) with the command\\ \texttt{from=<donor>\&to=<me>\&amount=min(deficit, surplus)};
+    \item the donor records the exchange and replies \texttt{2.04} OK.
 \end{enumerate}
-Le operazioni critiche viaggiano \textbf{confirmable} (ritrasmesse se perse) e l'RTT del CON è anche la metrica di latenza (Sezione~\ref{sec:valutazione}).
+Critical operations travel \textbf{confirmable} (retransmitted if lost) and the CON RTT is also the latency metric (Section~\ref{sec:valutazione}).
 
-\subsection{Registrazione dinamica dei dispositivi}
+\subsection{Dynamic device registration}
 
-La directory dei dispositivi (\texttt{devices}) si popola dinamicamente al boot su \textbf{entrambi} i canali: via MQTT con il topic di registrazione \texttt{community/registry} e via CoAP con \texttt{POST /registry} verso il cloud, che agisce da \textbf{CoAP server di registrazione}.
+The device directory (\texttt{devices}) is populated dynamically at boot over \textbf{both} channels: via MQTT with the registration topic \texttt{community/registry} and via CoAP with \texttt{POST /registry} towards the cloud, which acts as the \textbf{CoAP registration server}.
 
-L'\textbf{id logico del nodo è assegnato dal cloud}, anziché essere definito in modo statico: al \texttt{POST /registry} il cloud lo deriva dall'IID/EUI-64 del \emph{source address} (stabile per chip) tramite \texttt{IdAllocator} e lo restituisce nella risposta. Questo consente di flashare un \textbf{firmware identico su tutti i dongle} evitando collisioni di id, proprietà verificata sperimentalmente con 5~prosumer registrati con id distinti e stabili.
+The \textbf{node's logical id is assigned by the cloud}, rather than being statically defined: on \texttt{POST /registry} the cloud derives it from the IID/EUI-64 of the \emph{source address} (stable per chip) through \texttt{IdAllocator} and returns it in the response. This makes it possible to flash an \textbf{identical firmware on all dongles} while avoiding id collisions, a property verified experimentally with 5~prosumers registered with distinct and stable ids.
 
-\subsection{Encoding motivato}
+\subsection{Motivated encoding}
 
-L'encoding è \textbf{JSON}, con chiavi corte e stabili (\texttt{net}, \texttt{gen}, \texttt{cons}, \texttt{soc}, \texttt{seq}): leggibile in fase di sviluppo/debug e direttamente ispezionabile. La scelta è \emph{use-case driven}: per nodi a risorse limitate un formato testuale con poche chiavi mantiene il payload contenuto senza complicare il parsing. La riduzione dei byte si ottiene con il \textbf{payload compatto} del filtering (Sezione~\ref{sec:scenario1}), che omette i campi non essenziali conservando lo stesso schema JSON.
+The encoding is \textbf{JSON}, with short and stable keys (\texttt{net}, \texttt{gen}, \texttt{cons}, \texttt{soc}, \texttt{seq}): readable during development/debugging and directly inspectable. The choice is \emph{use-case driven}: for resource-constrained nodes a textual format with few keys keeps the payload small without complicating parsing. Byte reduction is achieved with the \textbf{compact payload} of filtering (Section~\ref{sec:scenario1}), which omits the non-essential fields while preserving the same JSON schema.
 
 \subsection{Cloud Application: ingest, control logic, CLI}
 
-\paragraph{Ingest e persistenza MySQL.} La classe \texttt{MqttIngest} registra un \texttt{MqttCallback} per gestire i topic \texttt{community/+/telemetry} e \texttt{community/registry}. La telemetria ricevuta viene deserializzata in un oggetto \texttt{Telemetry} e inserita nella tabella \texttt{measurements}, mentre le registrazioni aggiornano \texttt{devices}. La persistenza sul database avviene tramite la classe \texttt{Db}. La colonna \texttt{measurements.ts} è popolata con la funzione \texttt{UTC\_TIMESTAMP()} del database per garantire un orologio sincronizzato in UTC; il valore di \texttt{net\_load} salvato corrisponde al valore di \texttt{net} calcolato a bordo dopo il bilanciamento della batteria. I payload non validi vengono scartati.
+\paragraph{Ingest and MySQL persistence.} The \texttt{MqttIngest} class registers an \texttt{MqttCallback} to handle the \texttt{community/+/telemetry} and \texttt{community/registry} topics. The received telemetry is deserialised into a \texttt{Telemetry} object and inserted into the \texttt{measurements} table, while registrations update \texttt{devices}. Persistence to the database happens through the \texttt{Db} class. The \texttt{measurements.ts} column is populated with the database's \texttt{UTC\_TIMESTAMP()} function to ensure a clock synchronised in UTC; the \texttt{net\_load} value stored corresponds to the \texttt{net} value computed on-board after battery balancing. Invalid payloads are discarded.
 
-\paragraph{Control logic closed-loop.} Il cuore del cloud è l'anello \textbf{closed-loop} in esecuzione periodica gestito da \texttt{ControlLoop}. La schedulazione è affidata a un \texttt{ScheduledExecutorService}. A ogni ciclo:
+\paragraph{Closed-loop control logic.} The heart of the cloud is the \textbf{closed-loop} running periodically, managed by \texttt{ControlLoop}. Scheduling is handled by a \texttt{ScheduledExecutorService}. At each cycle:
 
 \begin{enumerate}
-  \item \texttt{Db.latestStates()} legge l'ultimo stato per nodo entro una finestra di \emph{staleness} (i nodi silenti escono dal matching);
-  \item \texttt{ControlLogic.match()} partiziona donatori e richiedenti, li ordina e alloca $\min(\text{surplus},\text{deficit})$ con strategia \textbf{greedy multi-donatore}; il deficit che resta scoperto non viene allocato e sarà coperto dalla rete nei passi successivi (\texttt{decideSources}/\texttt{PUT /source=grid});
-  \item \texttt{decideSources()} stabilisce, per ogni nodo richiedente, da dove prelevare l'energia: dalla \textbf{comunità} se il suo deficit è stato coperto dal matching, dalla \textbf{rete} se è rimasto scoperto;
-  \item \texttt{Dispatcher} attua sui due canali: pubblica l'istruzione di scambio su \texttt{community/<id>/status} (con l'\textbf{indirizzo IPv6 reale} del donatore, risolto da \texttt{NodeAddressRegistry}) e invia \texttt{PUT /source} confirmable per pilotare il \textbf{LED};
-  \item \texttt{Db.upsertActuator()} persiste sorgente/LED in \texttt{actuators}.
+  \item \texttt{Db.latestStates()} reads the latest state per node within a \emph{staleness} window (silent nodes drop out of the matching);
+  \item \texttt{ControlLogic.match()} partitions donors and requesters, sorts them and allocates $\min(\text{surplus},\text{deficit})$ with a \textbf{greedy multi-donor} strategy; the deficit that remains uncovered is not allocated and will be covered by the grid in the following steps (\texttt{decideSources}/\texttt{PUT /source=grid});
+  \item \texttt{decideSources()} determines, for each requesting node, where to draw the energy from: from the \textbf{community} if its deficit was covered by the matching, from the \textbf{grid} if it remained uncovered;
+  \item \texttt{Dispatcher} acts on the two channels: it publishes the exchange instruction on \texttt{community/<id>/status} (with the donor's \textbf{real IPv6 address}, resolved by \texttt{NodeAddressRegistry}) and sends a confirmable \texttt{PUT /source} to drive the \textbf{LED};
+  \item \texttt{Db.upsertActuator()} persists source/LED in \texttt{actuators}.
 \end{enumerate}
 
-La priorità dei richiedenti è governata da una \texttt{Policy} commutabile a runtime (\texttt{FAIRNESS} per deficit decrescente, \texttt{SOC} per batteria più scarica prima). Il controllo è quindi \textbf{centralizzato nella decisione} ma con \textbf{esecuzione P2P}: è il cloud a stabilire chi-contatta-chi, ma lo scambio avviene direttamente fra i due nodi via CoAP.
+Requester priority is governed by a runtime-switchable \texttt{Policy} (\texttt{FAIRNESS} by decreasing deficit, \texttt{SOC} by lowest battery first). The control is therefore \textbf{centralised in the decision} but with \textbf{P2P execution}: it is the cloud that decides who-contacts-whom, but the exchange happens directly between the two nodes via CoAP.
 
-\paragraph{Input utente (CLI).} L'input utente avviene tramite \textbf{CLI}, con accesso diretto agli oggetti del processo cloud. I comandi disponibili sono:
+\paragraph{User input (CLI).} User input happens through a \textbf{CLI}, with direct access to the cloud process objects. The available commands are:
 \begin{itemize}
-  \item \texttt{set-policy <fairness|soc>}: cambia a runtime la politica di abbinamento:
+  \item \texttt{set-policy <fairness|soc>}: changes the matching policy at runtime:
   \begin{itemize}
-    \item \texttt{fairness}: prioritizza i nodi con il maggior deficit di energia;
-    \item \texttt{soc}: favorisce i nodi con il livello di carica della batteria più basso;
+    \item \texttt{fairness}: prioritises the nodes with the largest energy deficit;
+    \item \texttt{soc}: favours the nodes with the lowest battery state of charge;
   \end{itemize}
-  \item \texttt{set-slot <ms>}: regola l'intervallo di telemetria (broadcast su \texttt{community/slot}), costituendo l'\textbf{innesco dello scenario di congestione} (Sezione~\ref{sec:scenario1});
-  \item \texttt{set-adaptive <rate|filter|all> <on|off>}: abilita o disabilita i meccanismi di adattamento;
-  \item \texttt{status}: visualizza lo stato corrente di tutti i nodi registrati;
-  \item \texttt{neighbors <id>}: interroga, via CoAP, la \emph{neighbor table} del nodo indicato.
+  \item \texttt{set-slot <ms>}: adjusts the telemetry interval (broadcast on \texttt{community/slot}), constituting the \textbf{trigger of the congestion scenario} (Section~\ref{sec:scenario1});
+  \item \texttt{set-adaptive <rate|filter|all> <on|off>}: enables or disables the adaptation mechanisms;
+  \item \texttt{status}: displays the current state of all registered nodes;
+  \item \texttt{neighbors <id>}: queries, via CoAP, the \emph{neighbor table} of the given node.
 \end{itemize}
