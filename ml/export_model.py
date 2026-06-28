@@ -1,28 +1,4 @@
 #!/usr/bin/env python3
-"""
-export_model.py — addestra l'albero di bordo ed esporta model.h
-con **emlearn** ("train in Python, infer in C").
-
-La decisione di classe (surplus/neutro/deficit) del prossimo intervallo è presa SUL
-NODO. Qui si addestra un albero poco profondo in Python e lo si converte con
-emlearn (metodo 'inline', dtype 'float') in un header C autocontenuto: la funzione
-`energy_model_predict(const float *features, int n)` valuta l'albero con soli
-confronti, senza dipendenze runtime.
-
-Pipeline:
-  - feature per nodo: lag1, lag48, roll6, hour (calcolabili a bordo da node_data.h);
-  - target a 3 classi su net_load[t] con soglia EPS;
-  - split TEMPORALE (mai casuale): train < 2012-07-01, test >=;
-  - albero max_depth piccolo -> portabile e interpretabile;
-  - conversione con emlearn -> model.h.
-
-Le stesse funzioni sono usate dal notebook ml/train.ipynb (unica sorgente di verità).
-
-Uso:
-  pip install pandas scikit-learn emlearn
-  python3 ml/export_model.py --csv data/processed/nodes.csv \
-      --out-h ml/model.h --also firmware/prosumer/model.h
-"""
 from __future__ import annotations
 import argparse
 from pathlib import Path
