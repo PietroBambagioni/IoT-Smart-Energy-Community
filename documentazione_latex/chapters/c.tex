@@ -70,7 +70,9 @@ Per la natura stessa della rete, un nodo può rendersi indisponibile: può andar
 
 \subsection{Dashboard Grafana}
 
-\textbf{L'interfaccia web} per il monitoraggio delle metriche e delle valutazioni sperimentali è realizzato attraverso una \textbf{dashboard di Grafana}. I pannelli mostrano, nell'ordine, il net-load per nodo, il SoC, il PDR, la latenza, i messaggi ricevuti al secondo, i byte medi, i nodi attivi, la self-consumption e l'import dalla rete e, infine, la sorgente attiva per nodo. Il confronto \textbf{con/senza adattamento} è ottenuto sovrapponendo le serie in base ai flag \texttt{adaptive\_rate}/\texttt{adaptive\_filter} della tabella \texttt{metrics}.
+\textbf{L'interfaccia web} per il monitoraggio delle metriche e delle valutazioni sperimentali è realizzato attraverso una \textbf{dashboard di Grafana}. I pannelli mostrano, nell'ordine, il net-load per nodo, il SoC, il PDR, la latenza, i messaggi ricevuti al secondo, i byte medi, i nodi attivi, la self-consumption e l'import dalla rete e, infine, l'islanding per nodo (con la barra verde si indica il corretto funzionamento dei nodi, la barra rossa indica l'isolamento di un nodo, i gap sulla barra indicano la perdita di connessione di un nodo, quindi stato offline). 
+
+Il confronto \textbf{con/senza adattamento} è ottenuto sovrapponendo le serie in base ai flag \texttt{adaptive\_rate}/\texttt{adaptive\_filter} della tabella \texttt{metrics}.
 
 \begin{figure}[H]
   \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard1.png}
@@ -83,7 +85,7 @@ Per la natura stessa della rete, un nodo può rendersi indisponibile: può andar
 
 \begin{figure}[H]
   \includegraphics[width=\linewidth]{images/grafana/baseline/dashboard3.png}
-  \caption{Dashboard Grafana in regime normale (baseline), suddivisa in tre sezioni.}\end{figure}
+  \caption{Dashboard Grafana in regime normale (baseline).}\end{figure}
 
 \subsection{Conclusioni}
 \label{sec:conclusioni}

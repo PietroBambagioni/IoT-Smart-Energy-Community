@@ -73,7 +73,7 @@ public final class Cli {
     }
 
     private static void printHelp() {
-        System.err.println("CLI comandi: set-policy <fairness|soc|reciprocity> | "
+        System.err.println("CLI comandi: set-policy <fairness|soc> | "
                 + "set-slot <ms> | set-adaptive <rate|filter|all> <on|off> | "
                 + "status | neighbors <id> | help | quit");
     }
@@ -82,7 +82,7 @@ public final class Cli {
     static final class SetPolicy implements Runnable {
         @ParentCommand
         Cli parent;
-        @Parameters(index = "0", paramLabel = "<fairness|soc|reciprocity>")
+        @Parameters(index = "0", paramLabel = "<fairness|soc>")
         String policy;
 
         @Override
@@ -93,7 +93,7 @@ public final class Cli {
                 System.err.println("policy -> " + p);
             } catch (IllegalArgumentException e) {
                 System.err.println("policy non valida: '" + policy
-                        + "' (usa fairness | soc | reciprocity)");
+                        + "' (usa fairness | soc)");
             }
         }
     }

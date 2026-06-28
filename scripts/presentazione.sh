@@ -178,7 +178,7 @@ cat <<EOF
       tail -f $LOG_TUN
 
   CLI:
-      set-policy <fairness|soc|reciprocity>    cambia l'ordinamento del matching
+      set-policy <fairness|soc>                cambia l'ordinamento del matching
       set-slot <ms>                            data rate dei nodi (2000=normale, 500=congestione)
       set-adaptive <rate|filter|all> <on|off>  attiva/disattiva i meccanismi adattivi
       status                                   policy + adattivi + slot

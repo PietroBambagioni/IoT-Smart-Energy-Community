@@ -106,7 +106,7 @@
 ### B.7 Cloud Application: ingest, control logic closed-loop, CLI ✅  *(~1,25 pag)*
 **Argomenti:**
 - **Ingest + MySQL** (`MqttIngest` + `Db`/HikariCP): sub `community/+/telemetry` e `community/registry`; `Telemetry` POJO (Jackson) → `measurements`; `ts = UTC_TIMESTAMP()` (orologio unico UTC, serve a Grafana); payload invalido scartato.
-- **Control logic closed-loop** (`ControlLoop` schedulato): `latestStates` (esclude i nodi *stale*) → `match()` greedy multi-donatore (pura, testata JUnit) → `decideSources()` → `Dispatcher` (status MQTT con **indirizzo IPv6 reale** del donatore + `PUT /source` CoAP→LED) → `upsertActuator`. **Policy** commutabile (`FAIRNESS/SOC/RECIPROCITY`). Controllo **centralizzato nella decisione, esecuzione P2P**.
+- **Control logic closed-loop** (`ControlLoop` schedulato): `latestStates` (esclude i nodi *stale*) → `match()` greedy multi-donatore (pura, testata JUnit) → `decideSources()` → `Dispatcher` (status MQTT con **indirizzo IPv6 reale** del donatore + `PUT /source` CoAP→LED) → `upsertActuator`. **Policy** commutabile (`FAIRNESS/SOC`). Controllo **centralizzato nella decisione, esecuzione P2P**.
 - **Input utente (CLI)** `Cli` (picocli, stdin): `set-policy`, `set-price` (= innesco burst scenario 1), `status`, `neighbors <id>`.
 - **Schema DB:** 4 tabelle; `measurements.net_load = GC + CL − GG`; `metrics` con colonne `scenario` e `adaptive` (per le query a 2 serie in Grafana).
 
@@ -156,7 +156,7 @@
 **Argomenti:**
 - Sintesi dei requisiti soddisfatti (MQTT+CoAP, registrazione, ML che decide, cloud+MySQL+control loop, CLI, bottone+LED, encoding, Grafana), validati in Cooja e su hardware nRF52840.
 - 🟡 **Risultato chiave quantitativo** dei due meccanismi adattivi (dalle run §C.2–C.3).
-- Limiti e sviluppi futuri (es. CBOR pieno, policy RECIPROCITY, persistenza allocatore id).
+- Limiti e sviluppi futuri (es. CBOR pieno, persistenza allocatore id).
 
 ### Riferimenti ✅
 - **Ausgrid — Solar home electricity data**, licenza **CC BY 3.0 AU** (link + mirror GitHub).

@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.29 (MiKTeX 26.2) (preloaded format=pdflatex 2026.6.19)  27 JUN 2026 23:45
+This is pdfTeX, Version 3.141592653-2.6-1.40.29 (MiKTeX 26.2) (preloaded format=pdflatex 2026.6.19)  28 JUN 2026 08:45
 entering extended mode
  restricted \write18 enabled.
  file:line:error style messages enabled.
@@ -808,18 +808,18 @@ Package pdftex.def Info: images/grafana/congestione_filtering/Filtering_byte_pay
 <images/grafana/baseline/dashboard1.png, id=193, 1351.0475pt x 612.2875pt>
 File: images/grafana/baseline/dashboard1.png Graphic file (type png)
 <use images/grafana/baseline/dashboard1.png>
-Package pdftex.def Info: images/grafana/baseline/dashboard1.png  used on input line 76.
+Package pdftex.def Info: images/grafana/baseline/dashboard1.png  used on input line 78.
 (pdftex.def)             Requested size: 455.24411pt x 206.31578pt.
 <images/grafana/baseline/dashboard2.png, id=194, 1347.0325pt x 613.29124pt>
 File: images/grafana/baseline/dashboard2.png Graphic file (type png)
 <use images/grafana/baseline/dashboard2.png>
-Package pdftex.def Info: images/grafana/baseline/dashboard2.png  used on input line 81.
+Package pdftex.def Info: images/grafana/baseline/dashboard2.png  used on input line 83.
 (pdftex.def)             Requested size: 455.24411pt x 207.27164pt.
  [10 <./images/grafana/baseline/dashboard1.png>]
 <images/grafana/baseline/dashboard3.png, id=203, 1341.01pt x 530.98375pt>
 File: images/grafana/baseline/dashboard3.png Graphic file (type png)
 <use images/grafana/baseline/dashboard3.png>
-Package pdftex.def Info: images/grafana/baseline/dashboard3.png  used on input line 85.
+Package pdftex.def Info: images/grafana/baseline/dashboard3.png  used on input line 87.
 (pdftex.def)             Requested size: 455.24411pt x 180.2566pt.
  [11 <./images/grafana/baseline/dashboard2.png> <./images/grafana/baseline/dashboard3.png>]) [12] (main.aux)
  ***********
@@ -838,9 +838,9 @@ Here is how much of TeX's memory you used:
  1141 hyphenation exceptions out of 8191
  84i,12n,94p,1621b,868s stack positions out of 10000i,1000n,20000p,200000b,200000s
  <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecbx1000.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecti0900.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecrm0900.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ectt0900.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecbx0900.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecbi1095.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\tcrm1095.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecrm0800.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecrm1000.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ectt1095.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecti1095.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecrm1095.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecbx1095.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecbx1440.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecbx1200.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecbx2488.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecrm1200.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\ecrm1440.pk> <C:\Users\andry\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\eccc1440.pk><C:/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmmi10.pfb><C:/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmmi9.pfb><C:/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmr10.pfb><C:/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmr9.pfb><C:/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmsy10.pfb><C:/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmsy9.pfb>
-Output written on main.pdf (13 pages, 1150975 bytes).
+Output written on main.pdf (13 pages, 1150565 bytes).
 PDF statistics:
- 967 PDF objects out of 1000 (max. 8388607)
+ 966 PDF objects out of 1000 (max. 8388607)
  45 named destinations out of 1000 (max. 500000)
  187 words of extra memory for PDF output out of 10000 (max. 10000000)
 

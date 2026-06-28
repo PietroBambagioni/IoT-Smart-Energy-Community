@@ -117,15 +117,14 @@ L'encoding di default è \textbf{JSON}, con chiavi corte e stabili (\texttt{net}
   \item \texttt{Db.upsertActuator()} persiste sorgente/LED in \texttt{actuators}.
 \end{enumerate}
 
-La priorità dei richiedenti è governata da una \texttt{Policy} commutabile a runtime (\texttt{FAIRNESS} per deficit decrescente, \texttt{SOC} per batteria più scarica prima; \texttt{RECIPROCITY} è dichiarata ma non ancora differenziata, pianificata come sviluppo futuro). Il controllo è quindi \textbf{centralizzato nella decisione} ma con \textbf{esecuzione P2P}: è il cloud a stabilire chi-contatta-chi, ma lo scambio avviene direttamente fra i due nodi via CoAP.
+La priorità dei richiedenti è governata da una \texttt{Policy} commutabile a runtime (\texttt{FAIRNESS} per deficit decrescente, \texttt{SOC} per batteria più scarica prima). Il controllo è quindi \textbf{centralizzato nella decisione} ma con \textbf{esecuzione P2P}: è il cloud a stabilire chi-contatta-chi, ma lo scambio avviene direttamente fra i due nodi via CoAP.
 
 \paragraph{Input utente (CLI).} L'input utente avviene tramite \textbf{CLI}, con accesso diretto agli oggetti del processo cloud. I comandi disponibili sono:
 \begin{itemize}
-  \item \texttt{set-policy <fairness|soc|reciprocity>}: cambia a runtime la politica di abbinamento:
+  \item \texttt{set-policy <fairness|soc>}: cambia a runtime la politica di abbinamento:
   \begin{itemize}
     \item \texttt{fairness}: prioritizza i nodi con il maggior deficit di energia;
     \item \texttt{soc}: favorisce i nodi con il livello di carica della batteria più basso;
-    \item \texttt{reciprocity}: avvantaggia i nodi che hanno contribuito maggiormente in passato (pianificata come sviluppo futuro);
   \end{itemize}
   \item \texttt{set-slot <ms>}: regola l'intervallo di telemetria (broadcast su \texttt{community/slot}), costituendo l'\textbf{innesco dello scenario di congestione} (Sezione~\ref{sec:scenario1});
   \item \texttt{set-adaptive <rate|filter|all> <on|off>}: abilita o disabilita i meccanismi di adattamento;

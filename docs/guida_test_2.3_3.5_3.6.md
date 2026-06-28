@@ -209,7 +209,7 @@ Avvia la cloud in un terminale interattivo (non in background) e digita i comand
 
 ```text
 $ java -jar cloud/target/cloud-0.1.0.jar
-CLI comandi: set-policy <fairness|soc|reciprocity> | set-price <v> | status | neighbors <id> | help | quit
+CLI comandi: set-policy <fairness|soc> | set-price <v> | status | neighbors <id> | help | quit
 
 status
 policy: FAIRNESS

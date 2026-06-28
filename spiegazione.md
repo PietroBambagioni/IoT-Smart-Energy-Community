@@ -309,7 +309,7 @@ in deficit fa `GET /surplus` di un vicino e `POST /allocate`.
   richiedenti, ordina per surplus/deficit, alloca `min(S,D)` **multi-donatore** finché copre; il deficit
   residuo resta alla rete. Value object `model/NodeState` e `model/Allocation`. *Teoria:* control logic
   = decisione su misura; greedy sufficiente con pochi nodi (5) (niente ottimizzazione). Dettaglio in §10.7.
-- **3.2 — Policy commutabile** ✅ (test). `control/Policy` (`FAIRNESS|RECIPROCITY|SOC`): cambia l'ordine
+- **3.2 — Policy commutabile** ✅ (test). `control/Policy` (`FAIRNESS|SOC`): cambia l'ordine
   dei richiedenti (FAIRNESS=deficit maggiore, SOC=batteria più scarica) → stesso input, allocazione
   diversa (è il requisito "input utente" che la CLI di 3.5 azionerà). `NodeState` += `soc`.
 - **3.3 — Invio comandi** ✅ (build). Due canali (§10.2): `MqttIngest.publishStatus()` → `community/
@@ -687,7 +687,7 @@ e globale".
 ### 10.4 Input utente via CLI (il minimo che soddisfa il bando) — ✅ fatto (3.5)
 Il bando vuole che **un comando utente cambi la logica applicativa live**. Implementata in `cli/Cli.java`
 (picocli), letta da **stdin** nel processo cloud (thread daemon, oggetti vivi → effetto immediato). I comandi:
-- **`set-policy <fairness|soc|reciprocity>`** — cambia il **criterio di ordinamento** del matching
+- **`set-policy <fairness|soc>`** — cambia il **criterio di ordinamento** del matching
   (passo ③): stessi dati in ingresso, **allocazione diversa** in uscita. È il "vero" requisito input-utente.
 - **`set-price <valore>`** — pubblica su `community/price` (`MqttIngest.publishPrice`): serve **doppio**, è
   input utente *e* innesca lo scenario di congestione della Fase 4 (i nodi reagiscono al prezzo).
@@ -788,12 +788,12 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
     `requesterOrder()` (policy); per ogni richiedente attinge dai donatori (`min(surplus_residuo,
     deficit_residuo)`, **multi-donatore**) finché copre; importi via `round3()` (3 decimali). `EPS_KWH=0.05`.
   - `requesterOrder()`: il `Comparator` dipende dalla policy — `SOC` ordina per `soc` crescente, altrimenti
-    (FAIRNESS/RECIPROCITY) per `net` (deficit) DESC.
+    (FAIRNESS) per `net` (deficit) DESC.
   - `decideSources(nodes, allocations) → List<SourceCommand>`: per ogni richiedente, `community` se compare
     come `to` di un'allocazione, altrimenti `grid` (backstop). Donatori/neutri non comandati.
   - `setPolicy()/policy()`: la policy corrente (default `FAIRNESS`), il punto che la CLI (3.5) azionerà.
   - inner class `Donor`: holder **mutabile** del surplus residuo mentre si esauriscono i kWh di un donatore.
-- **`control/Policy.java`** — enum `FAIRNESS | RECIPROCITY | SOC` (vedi §10.4; RECIPROCITY placeholder).
+- **`control/Policy.java`** — enum `FAIRNESS | SOC` (vedi §10.4).
 - **`coap/CommandClient.java`** (Californium `CoapClient`) — `putSource(ipv6, source)` fa `PUT /source`
   (CON, body `source=<…>`, content-format text) verso `coap://[<ipv6>]/source` → **LED**; ritorna `true`
   se la risposta è di successo, gestisce timeout/eccezioni con `false`. **Fase 3.9**: l'indirizzo è quello
@@ -813,7 +813,7 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
 - **`cli/Cli.java`** (picocli) — CLI interattiva su **stdin**, avviata da `App` su un thread daemon, che
   condivide gli oggetti **vivi** (`ControlLogic`, `MqttIngest`, `Db`) → effetto immediato. `loop()` legge
   riga per riga e dispatcha con `new CommandLine(this).execute(...)`; quattro sottocomandi: `set-policy
-  <fairness|soc|reciprocity>` (→ `ControlLogic.setPolicy`, cambia l'ordinamento del matching live),
+  <fairness|soc>` (→ `ControlLogic.setPolicy`, cambia l'ordinamento del matching live),
   `set-price <v>` (→ `MqttIngest.publishPrice` su `community/price`, è anche l'innesco dello scenario 1),
   `status` (→ `Db.latestStates`, stampa policy + net/soc dei nodi attivi) e `neighbors <id>`
   (→ `CommandClient.getNeighbors` GET CoAP `/neighbors` al nodo, stampa la neighbor table con id risolto
@@ -842,7 +842,7 @@ Tutto in `cloud/src/main/java/com/comunita/` (package `com.comunita`, Maven, Jav
   raggiungibile dai nodi), `port` (5683), `registry_path`, e **`node_prefix`** (`fd00::`, **ora legacy/inutilizzato**
   dalla Fase 3.9: il `PUT /source` usa l'indirizzo **reale** del nodo dal `NodeAddressRegistry`, non più una convenzione).
 - **`db`** — `jdbc_url`, `user`, `password`, `pool_size` (HikariCP).
-- **`control`** — `policy` (`FAIRNESS|RECIPROCITY|SOC`, letta in `App` con `Policy.valueOf`),
+- **`control`** — `policy` (`FAIRNESS|SOC`, letta in `App` con `Policy.valueOf`),
   `loop_period_s` (cadenza del `ControlLoop`), `stale_timeout_s` (finestra oltre la quale un nodo è
   considerato spento → escluso dal matching, ~3× l'intervallo di telemetria atteso).
 - **`codec`** — `JSON|CBOR`, la leva di encoding (sarà usata come meccanismo adattivo in Fase 4).

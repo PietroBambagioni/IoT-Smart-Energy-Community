@@ -1,5 +1,5 @@
 # Fdb version 4
-["pdflatex"] 1782596757.17524 "c:/Users/andry/My Drive/AIDE/Internet of Things/Smart-Energy-Community/documentazione_latex/main.tex" "main.pdf" "main" 1782596762.67379 0
+["pdflatex"] 1782629141.59948 "c:/Users/andry/My Drive/AIDE/Internet of Things/Smart-Energy-Community/documentazione_latex/main.tex" "main.pdf" "main" 1782629144.5683 0
   "C:/Program Files/MiKTeX/fonts/tfm/jknappen/ec/ecbi1095.tfm" 993061908 2900 21d5bbfc5b6ea2bdb2c1d1efa4e47b72 ""
   "C:/Program Files/MiKTeX/fonts/tfm/jknappen/ec/ecbx0900.tfm" 993061954 3200 f959f56c26f697d341ba38dba18fe1f8 ""
   "C:/Program Files/MiKTeX/fonts/tfm/jknappen/ec/ecbx1000.tfm" 993061956 3200 328792ff19833a39406f06fa0555a6dc ""
@@ -216,18 +216,18 @@
   "C:/Users/andry/AppData/Local/MiKTeX/miktex/data/le/pdftex/pdflatex.fmt" 1781881167 13323782 3065c79350f0210aa52a8754cc000517 ""
   "c:/Users/andry/My Drive/AIDE/Internet of Things/Smart-Energy-Community/documentazione_latex/main.tex" 1782553667 2286 d5b58d4e90612b7650e3745644ac037e ""
   "chapters/a.tex" 1782593365 7696 0129a323603a87cf5cdf249953e12e57 ""
-  "chapters/b.tex" 1782594056 13951 975f86e2c34edcf07ad0157e598cea02 ""
-  "chapters/c.tex" 1782596755 10811 851d2607ff62eab084b454c0948b1276 ""
+  "chapters/b.tex" 1782628995 13708 924bf63edb7aeca6700d7f8ab0fb5dad ""
+  "chapters/c.tex" 1782629139 10980 21a3f3933f5b9edc0256db8e6321b979 ""
   "images/grafana/baseline/dashboard1.png" 1782563721 416949 0c0fd22d19150045fc681b6acdb386b1 ""
   "images/grafana/baseline/dashboard2.png" 1782563721 303313 7c60dd886de319b77aef3f6276d8e41b ""
   "images/grafana/baseline/dashboard3.png" 1782563721 141640 0139955932a0f7903bba2604a6efca37 ""
   "images/grafana/congestione_filtering/Filtering_byte_payload.png" 1782552768 62466 b08a699e8eab38419267a75664c84583 ""
   "images/grafana/congestione_rate/Rate_PDR.png" 1782552768 95147 1f403df3d7ffc3cff482d6a24c6be175 ""
   "images/logo.png" 1782460037 411604 d4cad00ea9a3f7e182a4872c981c91e1 ""
-  "main.aux" 1782596761 7868 1e5007d7aa4e63bff0e4be33e261e8b2 "pdflatex"
-  "main.out" 1782596761 3862 ea36d3d6347989e00e2d55d21faaff6c "pdflatex"
+  "main.aux" 1782629144 7842 b273e9dd3c858de1f7522d63c249eeeb "pdflatex"
+  "main.out" 1782629144 3862 ea36d3d6347989e00e2d55d21faaff6c "pdflatex"
   "main.tex" 1782553667 2286 d5b58d4e90612b7650e3745644ac037e ""
-  "main.toc" 1782596761 2653 42d8355648adea74525c7fb0bfd66424 "pdflatex"
+  "main.toc" 1782629144 2653 42d8355648adea74525c7fb0bfd66424 "pdflatex"
   (generated)
   "main.aux"
   "main.log"

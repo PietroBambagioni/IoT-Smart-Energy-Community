@@ -178,7 +178,7 @@ java -jar target/cloud-0.1.0.jar     # ingest MQTT→MySQL, server CoAP /registr
 Va tenuta in esecuzione durante la simulazione: è lei a popolare `measurements` (quindi
 Grafana) e ad attuare il controllo. Politica e cadenza del loop si configurano in
 `cloud/src/main/resources/config.yaml`. In un terminale interattivo la CLI accetta, tra gli
-altri, `set-policy <fairness|soc|reciprocity>`, `status` e i comandi per indurre gli
+altri, `set-policy <fairness|soc>`, `status` e i comandi per indurre gli
 scenari di stress.
 
 ### 5. Nodi in Cooja
