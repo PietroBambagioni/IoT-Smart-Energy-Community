@@ -1,34 +1,3 @@
-"""
-prepare.py — Pipeline dati Ausgrid 'Solar home electricity data'.
-
-Produce DUE artefatti:
-  1) data/processed/nodes.parquet      → input per il training ML (ml/train.ipynb)
-  2) firmware/prosumer/node_data.h     → array C embeddati nei nodi Cooja
-
-Pipeline: merge CSV → SELEZIONE Customer (prima del melt) → wide→long
-          → pivot GC/CL/GG → timestamp robusto → net_load = GC + CL − GG.
-
-Nota memoria: il melt su tutti i ~300 Customer espande ~808k righe × 48 = ~39M
-righe e satura la RAM (OOM). Si filtrano quindi i 5 Customer scelti PRIMA del
-melt: il melt lavora su poche migliaia di righe.
-
-Trappole Ausgrid gestite (i file reali divergono dalle note ufficiali 2014):
-  - colonne selezionate PER NOME (l'ordine 'Generator Capacity'/'Postcode' è invertito);
-  - header individuato automaticamente: alcuni file hanno una riga di BANNER
-    prima dell'header (es. "2010-2011 Solar home electricity data - Before using
-    this data...") → si salta fino alla prima riga che inizia con "Customer";
-  - colonna 'Row Quality' (a volte non etichettata) tollerata: le colonne orarie
-    sono individuate per pattern 'H:MM', non per posizione;
-  - timestamp costruito da 'date' + POSIZIONE dell'intervallo (no 'bug della
-    mezzanotte' dovuto all'etichetta '0:00'), senza localizzazione del fuso.
-
-Dataset: Ausgrid Solar home electricity data — licenza CC BY 3.0 AU.
-
-Uso:
-  python data/prepare.py --raw data/raw --out data/processed \
-      --header firmware/prosumer/node_data.h --customers 1,3,299,300,6 --n-slots 672 [--csv]
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -46,12 +15,6 @@ PINNED_CUSTOMERS = [157, 75, 24, 300, 3]
 DEFAULT_START = "2012-01-05"
 
 def _find_header_row(path: Path) -> int:
-    """Indice (0-based) della riga di header del CSV Ausgrid.
-
-    Alcuni file hanno una riga di BANNER prima dell'header (es.
-    "... Before using this data, please read ..."): si cerca quindi la prima
-    riga che inizia con 'Customer'. Se l'header è già in cima ritorna 0
-    (nessuna riga saltata)."""
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
             if line.lstrip().startswith("Customer"):
@@ -121,12 +84,7 @@ def pivot_categories(long: pd.DataFrame) -> pd.DataFrame:
     return wide
 
 def select_customers(raw: pd.DataFrame, customers: list[int]) -> pd.DataFrame:
-    """Filtra il raw ai soli Customer scelti PRIMA del melt.
-
-    È la correzione chiave per la memoria: il melt su tutti i ~300 Customer crea
-    ~39M righe e va in OOM. Filtrando qui, il melt
-    a valle lavora su poche migliaia di righe. Verifica che tutti i Customer
-    richiesti siano presenti nei CSV."""
+    """Filtra il raw ai soli Customer scelti PRIMA del melt."""
     present = set(raw["Customer"].unique())
     missing = [c for c in customers if c not in present]
     if missing:
@@ -157,8 +115,7 @@ def sanity_checks(df: pd.DataFrame) -> None:
 def export_header(df: pd.DataFrame, n_slots: int, header_path: Path,
                   start: str | None = None) -> None:
     """
-    Genera node_data.h: per ogni nodo gli array gen[] (=GG) e cons[] (=GC+CL)
-    su una finestra di n_slots campioni contigui comuni a tutti i nodi.
+    Genera node_data.h
     """
     nodes = sorted(df["node"].unique())
     df = df.assign(cons=df["GC"] + df["CL"], gen=df["GG"])
