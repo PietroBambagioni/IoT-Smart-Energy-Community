@@ -10,6 +10,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class MetricsCollector {
 
+    private static final int SEQ_RESET_GAP = 60;
+
     private static final class NodeAcc {
         int prevSeq = -1;
         long recvWin;
@@ -61,7 +63,7 @@ public final class MetricsCollector {
             }
             if (n.prevSeq >= 0 && seq <= n.prevSeq) {
 
-                if (seq <= 1) {
+                if (seq <= 1 || (n.prevSeq - seq) > SEQ_RESET_GAP) {
                     n.prevSeq = seq;
                     n.prevNtx = ntx;
                     n.prevNok = nok;
